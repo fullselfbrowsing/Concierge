@@ -3,10 +3,11 @@ gsd_state_version: 1.0
 milestone: v0.5
 milestone_name: Shared Realtime Voice Runtime
 status: planning
-last_updated: "2026-12-11T08:34:11.845Z"
-last_activity: 2026-12-11
+stopped_at: Milestone v0.5 roadmap defined
+last_updated: "2026-12-11T08:37:29.659Z"
+last_activity: 2026-12-11 — v0.5 roadmap defined
 progress:
-  total_phases: 0
+  total_phases: 7
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -24,10 +25,11 @@ See [PROJECT.md](PROJECT.md) for milestone scope and durable decisions.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 11 (OpenAI Session Reliability)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-11 — Milestone v0.5 started
+Status: Ready to plan
+Last activity: 2026-12-11 — v0.5 roadmap defined
+Total Phases: 7
 
 ## v0.1 Milestone Metrics
 
@@ -78,9 +80,9 @@ Items acknowledged and deferred at milestone close on 2026-08-12:
 ## Session Continuity
 
 Last session: 2026-12-11
-Stopped at: Milestone v0.5 scope defined
+Stopped at: Milestone v0.5 roadmap defined
 Resume file: None
 
 ## Operator Next Steps
 
-- Define the v0.5 requirements and roadmap from the Realtime and ElevenLabs handoff.
+- Discuss Phase 11 with `$gsd-discuss-phase 11`.
