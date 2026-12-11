@@ -1,11 +1,11 @@
 # Roadmap: Concierge
 
-**Current status:** v0.5 Shared Realtime Voice Runtime is ready for phase planning.
+**Current status:** v0.5 Shared Realtime Voice Runtime is in execution.
 
 ## Milestones
 
 - ✅ **v0.1 First Release** — Phases 1–10 (shipped 2026-08-12)
-- 🚧 **v0.5 Shared Realtime Voice Runtime** — Phases 11–17 (in planning)
+- 🚧 **v0.5 Shared Realtime Voice Runtime** — Phases 11–17 (in progress)
 
 ## Phases
 
@@ -58,7 +58,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Late cancel and overlapping response errors settle the affected work and the next turn proceeds. Session expiration releases the mic.
 3. Navigation during a response, rejected updates, missing initial acknowledgement, and teardown with retry never send an unacknowledged or stale control to a handler.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 11-01: OpenAI Session Reliability
 
 #### Phase 12: Mixed Page and Host Tool Execution
 
@@ -74,7 +76,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. The host executor receives scoped call identity and cancellation. Duplicate deliveries, a collision, a terminal action, and an interrupted host call each have a defined, tested outcome with no duplicate or later effect.
 3. A caller using `foreignTools` for publication alone sees its existing behavior.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 12-01: Mixed Page and Host Tool Execution
 
 #### Phase 13: Reply and Playback Coordination
 
@@ -90,7 +94,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Captions, errors, and playback events use the shared lifecycle. Evidence for completing a delivery maps to the actual player, turn, and originating calls.
 3. New turns, interrupted playback, send failure, and disconnect revoke pending delivery and suppress stale audio. Eligible app-authored continuation runs once after successful playback and is cancelled on interruption.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 13-01: Reply and Playback Coordination
 
 #### Phase 14: ElevenLabs Text-to-Speech
 
@@ -106,7 +112,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Mid-audio interruption aborts synthesis and playback. The old turn cannot continue or acknowledge deferred review. The local playback end is the correlated completion signal.
 3. A public neutral-domain example shows setup, page and host tools, interruption, and delivery semantics.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 14-01: ElevenLabs Text-to-Speech
 
 #### Phase 15: Hosted ElevenLabs Agents
 
@@ -123,7 +131,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 3. Interruption, failure, and reconnect pass ownership tests for mic and audio. The adapter uses its verified delivery capabilities, with on-screen review and confirmation when checkout needs stronger evidence.
 4. A public neutral-domain example documents private setup, tool registration, supported events, interruption, and observed delivery and retry behavior.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 15-01: Hosted ElevenLabs Agents
 
 #### Phase 16: Voyza Migration and Candidate Verification
 
@@ -141,7 +151,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 4. The packed-candidate Voyza install uses public exports and one physical core. Consumer tests, typecheck, build, and local E2E pass.
 5. Record each mode's action, lookup, speech, caption, interruption, navigation, and teardown plus the separate checkout case. Report fixture and live results independently and record reproducible steps for any pending live runs.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 16-01: Voyza Migration and Candidate Verification
 
 #### Phase 17: Protected Release and Registry Upgrade
 
@@ -157,7 +169,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Voyza's four pins and both web lockfiles resolve the published version. A clean registry install resolves a single core and repeats the consumer smoke tests.
 3. The delivery report links both diffs, identifies candidate archives and published availability, documents mode selection and runtime ownership, and records a result for each mode.
 
-**Plans:** TBD
+**Plans:** 1
+
+- [ ] 17-01: Protected Release and Registry Upgrade
 
 ## Progress
 
@@ -173,10 +187,10 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 | 8. Consent kernel | v0.1 | 8/8 | Complete | 2026-08-10 |
 | 9. React and Svelte adapters | v0.1 | 13/13 | Complete | 2026-08-12 |
 | 10. Release certification and evidence closure | v0.1 | 7/7 | Complete | 2026-08-12 |
-| 11. OpenAI Session Reliability | v0.5 | 0/TBD | Not started | — |
-| 12. Mixed Page and Host Tool Execution | v0.5 | 0/TBD | Not started | — |
-| 13. Reply and Playback Coordination | v0.5 | 0/TBD | Not started | — |
-| 14. ElevenLabs Text-to-Speech | v0.5 | 0/TBD | Not started | — |
-| 15. Hosted ElevenLabs Agents | v0.5 | 0/TBD | Not started | — |
-| 16. Voyza Migration and Candidate Verification | v0.5 | 0/TBD | Not started | — |
-| 17. Protected Release and Registry Upgrade | v0.5 | 0/TBD | Not started | — |
+| 11. OpenAI Session Reliability | v0.5 | 0/1 | Not started | — |
+| 12. Mixed Page and Host Tool Execution | v0.5 | 0/1 | Not started | — |
+| 13. Reply and Playback Coordination | v0.5 | 0/1 | Not started | — |
+| 14. ElevenLabs Text-to-Speech | v0.5 | 0/1 | Not started | — |
+| 15. Hosted ElevenLabs Agents | v0.5 | 0/1 | Not started | — |
+| 16. Voyza Migration and Candidate Verification | v0.5 | 0/1 | Not started | — |
+| 17. Protected Release and Registry Upgrade | v0.5 | 0/1 | Not started | — |
