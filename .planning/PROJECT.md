@@ -14,6 +14,17 @@ Everything else (framework breadth, transport breadth, DX) is in service of that
 
 *Wording note (2026-07-27): this previously read "the human is structurally guaranteed to have consented." Research pushed back, correctly — no library can guarantee a mental state, and the habituation literature says humans rubber-stamp confirmations. What is actually enforceable is the provenance of the confirmation and the identity of what was confirmed. The claim is narrower and true, rather than broader and unfalsifiable.*
 
+## Current Milestone: v0.5 Shared Realtime Voice Runtime
+
+**Goal:** Give Voyza and other web apps one public Concierge session API for OpenAI voice, OpenAI with ElevenLabs text-to-speech, and hosted ElevenLabs Agents.
+
+**Target features:**
+
+- Recover OpenAI sessions from response races and bind each response to its acknowledged tool catalog.
+- Execute ordered page and host tools through one session and coordinate silent tool selection, final speech, captions, interruption, and delivery evidence.
+- Ship optional ElevenLabs integrations with private credential handling and runnable examples outside the hotel domain.
+- Migrate Voyza to the built packages, preserve its OpenAI default and checkout behavior, and verify all three modes before and after the registry upgrade.
+
 ## Requirements
 
 ### Validated
@@ -36,9 +47,10 @@ Everything else (framework breadth, transport breadth, DX) is in service of that
 
 ### Active
 
-- [ ] Server re-verifies consent rather than trusting the client's assertion
-- [ ] Fetch-standard server handlers that mount unchanged in Next, Nuxt, SvelteKit, Remix, Hono, Bun, Deno, and Workers
-- [ ] Dev overlay showing active stage, registered bridges, live catalog, and manual action firing
+- [ ] Shared Realtime session behavior for catalog admission, mixed tools, and speech playback.
+- [ ] ElevenLabs text-to-speech and private hosted Agents entry points.
+- [ ] Voyza migration with default OpenAI voice, authenticated host tools, and app-owned checkout consent.
+- [ ] Packed-archive, browser audio, consumer, and protected npm release evidence.
 
 ### Out of Scope
 
@@ -56,7 +68,13 @@ Everything else (framework breadth, transport breadth, DX) is in service of that
 
 ## Context
 
-**Current state after v0.1 implementation (2026-08-12).** Concierge is a three-package TypeScript family: the DOM-free core plus React and Svelte adapters, all versioned `0.1.0`. The milestone completed 10 phases, 93 plans, and 215 planned tasks. The tracked TypeScript surface is approximately 42,003 lines excluding built `dist/` trees. The exact implementation candidate `161dfb81c1141d498bee6a6130c86984c023f522` passed the hosted Ubuntu certification gate before milestone archival; subsequent planning-only archival bookkeeping creates a successor commit and therefore is not covered by that receipt. npm publication and registry provenance remain operational release steps.
+**v0.5 starting point.** Concierge's `0.4.0` source at `feaf02a` uses runtime contract v4 and a five-package release set. The Realtime package already provides a session, provider codec, channel, and turn and delivery ledgers. The core owns action admission, validation, dispatch, and consent. The [maintainer handoff](../HANDOFF.md) describes the supported preview and release path.
+
+**Voyza reference.** The supplied implementation handoff references `VoyzaAI/voyza` at `8a4ce2cc2`. Its web app pins four Concierge packages at `0.4.0` and exposes 34 page actions and 16 server tools in the reference catalog. Use that checkout for comparison and base migration work on current `origin/main` in a separate worktree. Voyza owns the voice UI, hotel and inventory tools, user identity, redaction, pricing, booking review, and payment handoff.
+
+**Earlier backlog.** Cross-framework Fetch handlers and general server-side consent verification remain future work. A React developer overlay landed in v0.2.1.
+
+**v0.1 milestone (2026-08-12).** The first release completed 10 phases, 93 plans, and 215 tasks. The exact implementation candidate `161dfb81c1141d498bee6a6130c86984c023f522` passed hosted certification. The archived milestone includes its requirements and evidence.
 
 **Provenance.** The design is extracted from a production system (`voyza-voice-browser-control-spec.md`, 2685 lines, captured 2026-07-27): 28 control actions across 6 stages, ~3,947 LOC non-test, 28 test files. That system shipped and its failure modes are documented, including a section on verified drift between its planning record and its implementation. Concierge is the generic ~60% of it — and per that spec's own assessment, it is the *hard* 60%: concurrency, cancellation, dedup, and consent semantics.
 
@@ -139,4 +157,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-12 after v0.1 milestone completion*
+*Last updated: 2026-12-11 at v0.5 milestone start*

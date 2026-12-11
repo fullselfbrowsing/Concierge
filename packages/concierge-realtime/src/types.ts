@@ -5,6 +5,7 @@ import type {
   Concierge,
   ConsentGrade,
   DeliveryReport,
+  InvocationIdentity,
   OutcomeSink,
   ReadbackAttestation,
   ResolvedCatalog,
@@ -21,6 +22,33 @@ export type RealtimeWireEvent = Readonly<Record<string, unknown>>;
 
 /** A provider-shaped tool descriptor the host owns (server-executed tools). */
 export type RealtimeForeignTool = Readonly<Record<string, unknown>>;
+
+export interface RealtimeForeignToolCall extends InvocationIdentity {
+  readonly name: string;
+  readonly arguments: string;
+}
+
+export interface RealtimeToolResultEvent {
+  readonly call: RealtimeForeignToolCall;
+  readonly source: "page" | "host";
+  readonly result: unknown;
+}
+
+export interface RealtimeSpeechReply {
+  readonly responseId: string;
+  readonly userTurnId: string;
+  readonly text: string;
+}
+
+export interface RealtimeSpeechOutput {
+  /** Resolves when this rendition has drained through the local player. */
+  speak(reply: RealtimeSpeechReply, signal: AbortSignalLike): Promise<void>;
+}
+
+export interface RealtimeResponseRequest {
+  readonly instructions?: string | undefined;
+  readonly allowTools?: boolean | undefined;
+}
 
 export type RealtimeChannelState = "idle" | "opening" | "open" | "closed";
 
@@ -95,18 +123,22 @@ export type RealtimeSignal =
   | Readonly<{ kind: "turn.started"; turnId: string }>
   /** The human's input closed. */
   | Readonly<{ kind: "turn.committed"; turnId: string }>
+  | Readonly<{ kind: "turn.transcribing"; turnId: string; text: string }>
   | Readonly<{ kind: "turn.transcribed"; turnId: string; text: string }>
   | Readonly<{ kind: "turn.transcription_failed"; turnId: string }>
-  | Readonly<{ kind: "response.created"; responseId: string }>
-  | Readonly<{ kind: "response.transcript"; responseId: string; text: string }>
+  | Readonly<{ kind: "response.created"; responseId: string; requestId?: string }>
+  | Readonly<{ kind: "response.transcript"; responseId: string; text: string; final?: boolean }>
   /**
    * Generation finished. `raw` is handed verbatim to `extractBatch`; the
    * runtime never parses provider payloads itself.
    */
   | Readonly<{ kind: "response.completed"; responseId: string; raw: unknown }>
   | Readonly<{ kind: "response.aborted"; responseId: string }>
+  | Readonly<{ kind: "response.interrupted" }>
+  | Readonly<{ kind: "provider.status"; status: "responding" | "speaking" | "listening" }>
+  | Readonly<{ kind: "tool.requested"; responseId: string; raw: unknown }>
   | Readonly<{ kind: "playback"; event: RealtimePlaybackEvent }>
-  | Readonly<{ kind: "error"; recoverable: boolean; message: string }>;
+  | Readonly<{ kind: "error"; recoverable: boolean; message: string; requestId?: string }>;
 
 export interface RealtimeCatalogPublication {
   readonly catalog: ResolvedCatalog;
@@ -134,6 +166,8 @@ export interface RealtimeBatchSource {
 /** Pure protocol translation for one vendor. Holds no connection state. */
 export interface RealtimeProvider {
   readonly id: string;
+  /** Provider schemas are configured outside the session. Admission is still live. */
+  readonly catalogMode?: "local";
   /**
    * `"provider-signalled"` — playback edges arrive on the wire and are decoded
    * into `RealtimeSignal`. `"host-signalled"` — a `RealtimePlaybackSource` is
@@ -142,6 +176,8 @@ export interface RealtimeProvider {
   readonly playback: "provider-signalled" | "host-signalled";
   /** `true` when acknowledgements echo `correlationId`; `false` means FIFO. */
   readonly echoesCorrelationId: boolean;
+  /** Response-created and request-error signals echo the supplied request ID. */
+  readonly correlatesResponseRequests?: boolean;
   decode(event: unknown): RealtimeSignal;
   encodeCatalog(publication: RealtimeCatalogPublication): RealtimeWireEvent;
   /** Delegates to the shipped core codec; `null` on any malformed payload. */
@@ -149,10 +185,25 @@ export interface RealtimeProvider {
   encodeToolResults(
     outcome: BatchDispatchOutcome,
   ): ReadonlyArray<RealtimeWireEvent>;
+  encodeForeignToolResult?(
+    call: RealtimeForeignToolCall,
+    result: unknown,
+  ): RealtimeWireEvent;
+  /** Present only for providers that support silent selection and separate speech. */
+  extractReply?(raw: unknown): Readonly<{
+    text: string;
+    discardEvents: ReadonlyArray<RealtimeWireEvent>;
+  }>;
+  /** Add the final wording to provider history after external playback drains. */
+  encodeDeliveredReply?(text: string): RealtimeWireEvent;
+  /** Settle a provider-initiated call whose human turn is missing or interrupted. */
+  encodeToolRejection?(responseId: string, reason: "turn_required" | "interrupted"): RealtimeWireEvent;
+  encodeSpeech?(text: string, requestId: string): RealtimeWireEvent;
   /** One follow-up after every result event. `null` if the vendor auto-continues. */
-  encodeFollowUp(): RealtimeWireEvent | null;
-  encodeUserText(text: string): ReadonlyArray<RealtimeWireEvent>;
+  encodeFollowUp(request?: RealtimeResponseRequest, requestId?: string): RealtimeWireEvent | null;
+  encodeUserText(text: string, requestId?: string): ReadonlyArray<RealtimeWireEvent>;
   encodeInterrupt(): RealtimeWireEvent | null;
+  encodePlaybackInterrupt?(): RealtimeWireEvent | null;
 }
 
 export interface RealtimeDeliveryLedgerConfig {
@@ -182,7 +233,7 @@ export interface RealtimeDeliveryLedger {
   /** A human act the app observed. Settles any report still held for attestation. */
   observeAttestation(attestation: ReadbackAttestation): void;
   /** The next created response voices the oldest queued deferral group. */
-  bindResponse(responseId: string): void;
+  bindResponse(responseId: string, originResponseIds?: ReadonlyArray<string>): void;
   playbackStarted(responseId: string): void;
   playbackDrained(responseId: string): void;
   playbackCleared(responseId: string): void;
@@ -257,7 +308,7 @@ export type RealtimeTranscriptEvent = Readonly<{
    * the response settles. `"discarded"` supersedes a prior `"pending"` and the
    * app must drop what it buffered.
    */
-  status: "pending" | "final" | "discarded";
+  status: "partial" | "pending" | "final" | "discarded";
 }>;
 
 export type RealtimeRuntimeStatus =
@@ -265,6 +316,7 @@ export type RealtimeRuntimeStatus =
   | "connecting"
   | "listening"
   | "responding"
+  | "speaking"
   | "working"
   | "closed"
   | "failed";
@@ -274,12 +326,15 @@ export type RealtimeDiagnosticCode =
   | "channel_fault"
   | "catalog_rejected"
   | "catalog_unacknowledged"
+  | "catalog_collision"
   | "batch_extract_failed"
   | "delivery_revoked"
   | "delivery_unbound"
   | "provider_decode_failed"
   | "playback_source_missing"
-  | "follow_up_failed";
+  | "follow_up_failed"
+  | "response_request_rejected"
+  | "speech_failed";
 
 export interface RealtimeDiagnostic {
   readonly code: RealtimeDiagnosticCode;
@@ -292,6 +347,7 @@ export interface RealtimeSessionOptions {
   readonly concierge: Concierge;
   readonly channel: RealtimeChannel;
   readonly provider: RealtimeProvider;
+  readonly signal?: AbortSignalLike | undefined;
   /** Core's failure-presentation gate. Forwarded verbatim to `createSession`. */
   readonly presentOutcome: OutcomeSink;
   readonly initialContext: StageContext;
@@ -322,6 +378,15 @@ export interface RealtimeSessionOptions {
   readonly foreignTools?:
     | (() => ReadonlyArray<RealtimeForeignTool> | null)
     | undefined;
+  readonly executeForeignTool?:
+    | ((call: RealtimeForeignToolCall, signal: AbortSignalLike) => unknown | Promise<unknown>)
+    | undefined;
+  readonly speechOutput?: RealtimeSpeechOutput | undefined;
+  readonly replyText?: ((reply: RealtimeSpeechReply) => string) | undefined;
+  readonly transcriptPolicy?: ((batch: ToolBatch) => "public" | "private") | undefined;
+  readonly onToolBatch?: ((batch: ToolBatch) => void) | undefined;
+  readonly onToolResult?: ((event: RealtimeToolResultEvent) => void) | undefined;
+  readonly onPlayback?: ((event: RealtimePlaybackEvent) => void) | undefined;
   /** Hold a delivered report open for a human act. Omit to disable. */
   readonly attestationWindowMs?: number | undefined;
   /** How long to wait for a catalog acknowledgement. Default 10_000. */
@@ -357,6 +422,10 @@ export interface RealtimeSessionHandle {
   beginTurn(turnId: string): void;
   /** Inject a typed human turn. Does not change declared turn provenance. */
   sendUserText(text: string): boolean;
+  /** Request a response when the provider exposes app-initiated generation. */
+  requestResponse(request?: RealtimeResponseRequest): boolean;
+  /** Schedule one app-authored follow-up when the current reply drains. */
+  requestContinuationAfterPlayback(instructions: string): boolean;
   /** Treat this as a human interruption right now. */
   interrupt(): void;
   /** Keep or drop the buffered transcript for a response. */

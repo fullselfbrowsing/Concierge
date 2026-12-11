@@ -1,36 +1,37 @@
 ---
 gsd_state_version: 1.0
-milestone: v0.1
-milestone_name: First Release
-status: Awaiting next milestone
-stopped_at: Milestone v0.1 complete
-last_updated: "2026-08-13T02:02:56.988Z"
-last_activity: 2026-08-12 — Milestone v0.1 completed and archived
+milestone: v0.5
+milestone_name: Shared Realtime Voice Runtime
+status: Awaiting protected publication
+stopped_at: Verified the v0.5 archives and Voyza migration
+last_updated: "2026-12-11T09:55:33.705Z"
+last_activity: 2026-12-11 — Verified v0.5 candidate against Voyza
 progress:
-  total_phases: 10
-  completed_phases: 10
-  total_plans: 93
-  completed_plans: 93
-  percent: 100
+  total_phases: 7
+  completed_phases: 6
+  total_plans: 7
+  completed_plans: 6
+  percent: 86
 ---
 
 # Project State
 
 ## Project Reference
 
-See: `.planning/PROJECT.md` (updated 2026-08-12)
+See [PROJECT.md](PROJECT.md) for milestone scope and durable decisions.
 
 **Core value:** An agent can take a consequential action in a real app only when a human-origin confirmation is bound to that exact payload.
-**Current focus:** Planning the next milestone
+**Current focus:** Phase 17 — protected release and registry upgrade
 
 ## Current Position
 
-Phase: Milestone v0.1 complete
-Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-08-12 — milestone archived
+Phase: 17 (Protected Release and Registry Upgrade)
+Plan: 1 of 1
+Status: Awaiting protected publication
+Last activity: 2026-12-11 — Verified v0.5 candidate against Voyza
+Total Phases: 7
 
-## Milestone Metrics
+## v0.1 Milestone Metrics
 
 - Phases: 10/10 complete
 - Plans: 93/93 complete
@@ -47,8 +48,8 @@ Last activity: 2026-08-12 — milestone archived
 ### Roadmap Evolution
 
 - v0.1 completed 2026-08-12 and is archived under `.planning/milestones/`.
-- Phase artifacts are archived under `.planning/milestones/v0.1-phases/` and retained at `.planning/phases/` as exact compatibility mirrors for the release evidence gates.
-- The next milestone has not been planned.
+- The archived v0.1 phase directories have compatibility mirrors under `.planning/phases/`.
+- v0.5 covers the shared voice runtime, two ElevenLabs integrations, the Voyza migration, and release verification.
 
 ### Decisions
 
@@ -60,9 +61,9 @@ Durable product decisions live in `.planning/PROJECT.md`. The complete v0.1 impl
 
 ### Blockers/Concerns
 
-- No open development blocker.
-- The exact-SHA receipt certifies `161dfb81c1141d498bee6a6130c86984c023f522`, not the later planning-only archival commits. Any release from a different source SHA requires its own certification.
-- The v0.1 release gates currently bind to `.planning/phases/` and the live v0.1 requirements bytes; migrate that resolver before replacing the compatibility inputs for a later milestone.
+- Reproduce path-dependent v0.1 certification checks in the relevant historical checkout. The hosted receipt certifies `161dfb81c1141d498bee6a6130c86984c023f522`.
+- Releasing v0.5 requires candidate evidence and approval through the protected npm workflow.
+- Live ElevenLabs verification requires a configured test voice, private test agent, and server-held credentials. Record unavailable live runs as pending with reproducible steps.
 
 ## Deferred Items
 
@@ -78,11 +79,10 @@ Items acknowledged and deferred at milestone close on 2026-08-12:
 
 ## Session Continuity
 
-Last session: 2026-08-12
-Stopped at: Milestone v0.1 complete
+Last session: 2026-12-11
+Stopped at: Verified the v0.5 archives and Voyza migration
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with `$gsd-new-milestone`.
-- Treat package publication, registry provenance verification, and any GitHub Release as explicit external release actions.
+- Continue [Phase 17](phases/17-protected-release-and-registry-upgrade/17-VERIFICATION.md) through the protected npm workflow and verify the published package upgrade in Voyza.
