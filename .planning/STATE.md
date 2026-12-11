@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.5
 milestone_name: Shared Realtime Voice Runtime
-status: executing
-stopped_at: Milestone v0.5 roadmap defined
-last_updated: "2026-12-11T09:50:17.759Z"
-last_activity: 2026-12-11 -- Phase 16 execution started
+status: Awaiting protected publication
+stopped_at: Verified the v0.5 archives and Voyza migration
+last_updated: "2026-12-11T09:55:33.705Z"
+last_activity: 2026-12-11 — Verified v0.5 candidate against Voyza
 progress:
   total_phases: 7
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 7
-  completed_plans: 5
-  percent: 71
+  completed_plans: 6
+  percent: 86
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See [PROJECT.md](PROJECT.md) for milestone scope and durable decisions.
 
 **Core value:** An agent can take a consequential action in a real app only when a human-origin confirmation is bound to that exact payload.
-**Current focus:** Phase 16 — Voyza Migration and Candidate Verification
+**Current focus:** Phase 17 — protected release and registry upgrade
 
 ## Current Position
 
-Phase: 16 (Voyza Migration and Candidate Verification) — EXECUTING
+Phase: 17 (Protected Release and Registry Upgrade)
 Plan: 1 of 1
-Status: Executing Phase 16
-Last activity: 2026-12-11 -- Phase 16 execution started
+Status: Awaiting protected publication
+Last activity: 2026-12-11 — Verified v0.5 candidate against Voyza
 Total Phases: 7
 
 ## v0.1 Milestone Metrics
@@ -80,9 +80,9 @@ Items acknowledged and deferred at milestone close on 2026-08-12:
 ## Session Continuity
 
 Last session: 2026-12-11
-Stopped at: Milestone v0.5 roadmap defined
+Stopped at: Verified the v0.5 archives and Voyza migration
 Resume file: None
 
 ## Operator Next Steps
 
-- Discuss Phase 11 with `$gsd-discuss-phase 11`.
+- Continue [Phase 17](phases/17-protected-release-and-registry-upgrade/17-VERIFICATION.md) through the protected npm workflow and verify the published package upgrade in Voyza.

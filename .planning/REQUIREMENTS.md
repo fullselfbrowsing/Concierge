@@ -44,20 +44,20 @@ The v0.1 requirements and certification evidence are in the [milestone archive](
 ### Voyza adoption
 
 - [x] **VYZ-01**: A clean worktree based on Voyza's current `origin/main` records the targeted legacy test baseline before edits. The reference checkout at `8a4ce2cc2` supplies catalog and UX expectations and contains local discovery-tool edits.
-- [ ] **VYZ-02**: Voyza can select OpenAI voice by default, OpenAI with ElevenLabs TTS, or hosted ElevenLabs Agents. It documents private setup and configurable voice ID, model, and agent ID. The voice hook owns one package session and supplies page context, the host executor, and UI subscriptions in place of the migrated generic batch, catalog, speech, and provider error paths.
-- [ ] **VYZ-03**: Voyza retains its voice pill, enablement switch, live captions, interruptible walkthroughs, private review, and later human confirmation. Hotel actions, inventory, prompts, tool eligibility, redaction, pricing, authoritative review, and LiteAPI handoff stay in the app. Reuse the realtime session, tool, and turn routes where appropriate and preserve authenticated `X-Firebase-Token` behavior.
+- [x] **VYZ-02**: Voyza can select OpenAI voice by default, OpenAI with ElevenLabs TTS, or hosted ElevenLabs Agents. It documents private setup and configurable voice ID, model, and agent ID. The voice hook owns one package session and supplies page context, the host executor, and UI subscriptions in place of the migrated generic batch, catalog, speech, and provider error paths.
+- [x] **VYZ-03**: Voyza retains its voice pill, enablement switch, live captions, interruptible walkthroughs, private review, and later human confirmation. Hotel actions, inventory, prompts, tool eligibility, redaction, pricing, authoritative review, and LiteAPI handoff stay in the app. Reuse the realtime session, tool, and turn routes where appropriate and preserve authenticated `X-Firebase-Token` behavior.
 
 ### Candidate verification
 
-- [ ] **EVD-01**: Upstream build, typecheck, tests, and packed-archive compatibility pass. New optional entry points pass import, declaration, and SSR checks, including an OpenAI-only consumer. Deterministic provider transcripts, controllable playback, and real browser audio lifecycle coverage exercise the shared behavior.
-- [ ] **EVD-02**: Voyza installs the exact candidate archives before publication, resolves one physical core, and imports public entry points. Upstream equivalents of migrated tests and Voyza integration tests, typecheck, build, and local E2E pass with provider fixtures where needed.
-- [ ] **EVD-03**: Each mode records start, a page action, a server lookup, spoken result, caption, interruption, navigation, and teardown. A separate synthetic checkout case verifies interrupted playback and the selected confirmation path. Report fixture and live results separately. Record the live test agent and voice without collecting credentials, signed URLs, tokens, or private transcripts. Missing live credentials yield a pending result and reproducible steps.
+- [x] **EVD-01**: Upstream build, typecheck, tests, and packed-archive compatibility pass. New optional entry points pass import, declaration, and SSR checks, including an OpenAI-only consumer. Deterministic provider transcripts, controllable playback, and real browser audio lifecycle coverage exercise the shared behavior.
+- [x] **EVD-02**: Voyza installs the exact candidate archives before publication, resolves one physical core, and imports public entry points. Upstream equivalents of migrated tests and Voyza integration tests, typecheck, build, and local E2E pass with provider fixtures where needed.
+- [x] **EVD-03**: Each mode records start, a page action, a server lookup, spoken result, caption, interruption, navigation, and teardown. A separate synthetic checkout case verifies interrupted playback and the selected confirmation path. Report fixture and live results separately. Record the live test agent and voice without collecting credentials, signed URLs, tokens, or private transcripts. Missing live credentials yield a pending result and reproducible steps.
 
 ### Protected release and registry upgrade
 
 - [ ] **REL-01**: After candidate verification, the Changeset and protected release workflow package, verify, seal, and publish the fixed five-package set at one version. Record candidate archive identities and registry availability independently while approval is pending.
 - [ ] **REL-02**: After publication, Voyza pins all four Concierge dependencies to the actual npm version and updates `web/pnpm-lock.yaml` and `web/package-lock.json`. A clean registry install, `pnpm why @full-self-browsing/concierge` from `web/`, and repeated consumer smoke tests verify the upgrade.
-- [ ] **REL-03**: The delivery report includes upstream and consumer diffs, published version or candidate archive identifiers, instructions for each mode, removed Voyza helpers and remaining ownership, and pass, fail, or pending evidence for each mode.
+- [x] **REL-03**: The delivery report includes upstream and consumer diffs, published version or candidate archive identifiers, instructions for each mode, removed Voyza helpers and remaining ownership, and pass, fail, or pending evidence for each mode.
 
 ## Verification commands
 
@@ -115,13 +115,13 @@ Follow the current [release guide](../RELEASING.md) for the upstream build, test
 | AGT-02 | Phase 15 | Complete |
 | AGT-03 | Phase 15 | Complete |
 | AGT-04 | Phase 15 | Complete |
-| VYZ-02 | Phase 16 | Pending |
-| VYZ-03 | Phase 16 | Pending |
-| EVD-01 | Phase 16 | Pending |
-| EVD-02 | Phase 16 | Pending |
-| EVD-03 | Phase 16 | Pending |
+| VYZ-02 | Phase 16 | Complete |
+| VYZ-03 | Phase 16 | Complete |
+| EVD-01 | Phase 16 | Complete |
+| EVD-02 | Phase 16 | Complete |
+| EVD-03 | Phase 16 | Complete |
 | REL-01 | Phase 17 | Pending |
 | REL-02 | Phase 17 | Pending |
-| REL-03 | Phase 17 | Pending |
+| REL-03 | Phase 17 | Complete |
 
 **Coverage:** 25 requirements mapped to 7 phases.

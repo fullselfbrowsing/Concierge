@@ -1,11 +1,11 @@
 # Roadmap: Concierge
 
-**Current status:** v0.5 Shared Realtime Voice Runtime is in execution.
+**Current status:** v0.5 candidate verified. Protected publication and the Voyza registry upgrade are pending.
 
 ## Milestones
 
 - ✅ **v0.1 First Release** — Phases 1–10 (shipped 2026-08-12)
-- 🚧 **v0.5 Shared Realtime Voice Runtime** — Phases 11–17 (in progress)
+- 🚧 **v0.5 Shared Realtime Voice Runtime** — Phases 11–17 (six complete, release pending)
 
 ## Phases
 
@@ -41,7 +41,7 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 - [x] **Phase 13: Reply and Playback Coordination** (completed 2026-12-11)
 - [x] **Phase 14: ElevenLabs Text-to-Speech** (completed 2026-12-11)
 - [x] **Phase 15: Hosted ElevenLabs Agents** (completed 2026-12-11)
-- [ ] **Phase 16: Voyza Migration and Candidate Verification**
+- [x] **Phase 16: Voyza Migration and Candidate Verification** (completed 2026-12-11)
 - [ ] **Phase 17: Protected Release and Registry Upgrade**
 
 #### Phase 11: OpenAI Session Reliability
@@ -151,9 +151,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 4. The packed-candidate Voyza install uses public exports and one physical core. Consumer tests, typecheck, build, and local E2E pass.
 5. Record each mode's action, lookup, speech, caption, interruption, navigation, and teardown plus the separate checkout case. Report fixture and live results independently and record reproducible steps for any pending live runs.
 
-**Plans:** 1
+**Plans:** 1/1 plans complete
 
-- [ ] 16-01: Voyza Migration and Candidate Verification
+- [x] 16-01: Voyza Migration and Candidate Verification
 
 #### Phase 17: Protected Release and Registry Upgrade
 
@@ -192,5 +192,5 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 | 13. Reply and Playback Coordination | v0.5 | 1/1 | Complete    | 2026-12-11 |
 | 14. ElevenLabs Text-to-Speech | v0.5 | 1/1 | Complete    | 2026-12-11 |
 | 15. Hosted ElevenLabs Agents | v0.5 | 1/1 | Complete    | 2026-12-11 |
-| 16. Voyza Migration and Candidate Verification | v0.5 | 0/1 | Not started | — |
-| 17. Protected Release and Registry Upgrade | v0.5 | 0/1 | Not started | — |
+| 16. Voyza Migration and Candidate Verification | v0.5 | 1/1 | Complete    | 2026-12-11 |
+| 17. Protected Release and Registry Upgrade | v0.5 | 0/1 | Awaiting publication | — |
