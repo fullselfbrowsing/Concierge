@@ -34,7 +34,7 @@ import {
   validIdentifier,
 } from "./host.js";
 import { createRealtimeTurnLedger } from "./turn-ledger.js";
-import { executeRealtimeTools } from "./tool-execution.js";
+import { executeRealtimeTools, unavailableToolResults } from "./tool-execution.js";
 import type {
   RealtimeChannelState,
   RealtimeDiagnostic,
@@ -248,8 +248,10 @@ export async function createRealtimeSession(
   const pendingTranscripts: Map<string, PendingAgentTranscript> = new Map();
   const statusListeners: Array<(status: TransportStatus) => void> = [];
   const responses = createBoundedStore<ResponseBinding>(512, 512);
+  const explicitTranscriptTurns = createBoundedStore<string | null>(128, 128);
   const humanTurns = createBoundedStore<true>(128, 128);
   const requests = new Map<string, ResponseRequest>();
+  const generatingResponses = new Set<string>();
   const playingResponses = new Set<string>();
   const spokenOrigins = new Set<string>();
   const appResponsePrefix = "concierge-response-";
@@ -258,6 +260,8 @@ export async function createRealtimeSession(
   let typedTurnSequence = 0;
   let turnEpoch = 0;
   let catalogEpoch = 0;
+  let abortSpeech: (() => void) | undefined;
+  let queuedSpeech: (() => void) | undefined;
   let privateReply = false;
   let continuation: Readonly<{ instructions: string; epoch: number }> | null = null;
   let continuationReady = false;
@@ -325,6 +329,23 @@ export async function createRealtimeSession(
       return channel.send(event);
     } catch {
       return false;
+    }
+  };
+
+  const sendEncoded = (encode: () => RealtimeWireEvent): boolean => {
+    try {
+      return sendEvent(encode());
+    } catch {
+      return false;
+    }
+  };
+
+  const rejectTool = (responseId: string, reason: "turn_required" | "interrupted"): void => {
+    const reject = provider.encodeToolRejection;
+    if (reject !== undefined && !sendEncoded(() => reject.call(provider, responseId, reason))) {
+      emitRealtime("channel_send_failed", responseId);
+      failed = true;
+      void stopHandle();
     }
   };
 
@@ -464,7 +485,12 @@ export async function createRealtimeSession(
     );
   };
 
-  function sendResponseRequest(request?: RealtimeResponseRequest, speech?: RealtimeSpeechReply): boolean {
+  function sendResponseRequest(options: {
+    request?: RealtimeResponseRequest | undefined;
+    speech?: RealtimeSpeechReply;
+    afterTools?: boolean;
+  } = {}): boolean {
+    const { request, speech } = options;
     if (!active || requests.size >= 16) return false;
     const requestId = `${appResponsePrefix}${++responseSequence}`;
     let event: RealtimeWireEvent | null | undefined;
@@ -475,7 +501,7 @@ export async function createRealtimeSession(
     } catch {
       return false;
     }
-    if (event == null) return speech === undefined && request === undefined;
+    if (event == null) return options.afterTools === true;
     if (provider.correlatesResponseRequests === true || speech !== undefined) {
       requests.set(requestId, {
         epoch: turnEpoch,
@@ -494,17 +520,29 @@ export async function createRealtimeSession(
     continuation = null;
     continuationReady = false;
     if (next.epoch !== turnEpoch) return;
-    if (!sendResponseRequest({ instructions: next.instructions })) {
+    if (!sendResponseRequest({ request: { instructions: next.instructions } })) {
       deliveryLedger.revokeAll();
       emitRealtime("follow_up_failed");
     }
   }
+
+  const finishPlaybackStatus = (): void => {
+    if (playingResponses.size === 0 && generatingResponses.size === 0 &&
+        (runtimeStatus === "speaking" || runtimeStatus === "responding")) {
+      setRuntimeStatus("listening");
+    }
+  };
 
   const applyPlayback = (event: RealtimePlaybackEvent): void => {
     const binding = responses.get(event.responseId);
     if (binding === undefined || binding.playbackSettled ||
         (silentSelection && !binding.rendition)) return;
     if (binding.epoch !== turnEpoch) {
+      if (event.kind !== "started" && playingResponses.delete(event.responseId)) {
+        binding.playbackSettled = true;
+        finishPlaybackStatus();
+        invokeHost(() => options.onPlayback?.(event));
+      }
       if (!silentSelection && revokeOn === "playback-cleared") {
         if (event.kind === "drained") deliveryLedger.playbackDrained(event.responseId);
         else if (event.kind === "cleared") deliveryLedger.playbackCleared(event.responseId);
@@ -531,7 +569,7 @@ export async function createRealtimeSession(
         continuation = null;
         continuationReady = false;
       }
-      if (silentSelection) setRuntimeStatus("listening");
+      finishPlaybackStatus();
     }
     invokeHost(() => options.onPlayback?.(event));
     flushContinuation();
@@ -545,7 +583,10 @@ export async function createRealtimeSession(
 
   const abandonTurn = (notifyProvider: boolean): void => {
     turnEpoch++;
+    if (turnSource === "explicit") turnLedger.reset();
+    queuedSpeech = undefined;
     requests.clear();
+    generatingResponses.clear();
     continuation = null;
     continuationReady = false;
     privateReply = false;
@@ -562,11 +603,14 @@ export async function createRealtimeSession(
         emitRealtime("channel_send_failed");
       }
     }
-    for (const responseId of playingResponses) {
-      invokeHost(() => playbackSource?.interrupt(responseId));
-      invokeHost(() => options.onPlayback?.({ kind: "cleared", responseId }));
+    if (stopRendition || !active) {
+      abortSpeech?.();
+      for (const responseId of [...playingResponses]) {
+        playingResponses.delete(responseId);
+        invokeHost(() => playbackSource?.interrupt(responseId));
+        invokeHost(() => options.onPlayback?.({ kind: "cleared", responseId }));
+      }
     }
-    playingResponses.clear();
     for (const responseId of pendingTranscripts.keys()) discardTranscript(responseId);
     if (abortWork || silentSelection || localCatalog) abortInFlightWork();
     deliveryLedger.revokeAll(Object.freeze({
@@ -582,6 +626,17 @@ export async function createRealtimeSession(
     turnLedger.openTurn(turnId);
   };
 
+  // Provider item IDs and app-attested turn IDs are independent. Keep the
+  // first association so late transcription cannot interrupt a newer turn.
+  const transcriptTurn = (itemId: string): string | null => {
+    if (turnSource === "detected") return itemId;
+    const bound = explicitTranscriptTurns.get(itemId);
+    if (bound !== undefined) return bound;
+    const current = turnLedger.currentTurnId();
+    explicitTranscriptTurns.set(itemId, current);
+    return current;
+  };
+
   const bindResponse = (responseId: string, requestId?: string, incomingTool = false): ResponseBinding | undefined => {
     if (responses.get(responseId) !== undefined) return undefined;
     const request = requestId === undefined ? undefined : requests.get(requestId);
@@ -590,7 +645,7 @@ export async function createRealtimeSession(
     const staleRequest = requestId?.startsWith(appResponsePrefix) === true && request === undefined;
     const binding: ResponseBinding = {
       publication: acknowledged,
-      turnId: turnLedger.bindResponse(responseId) ?? (incomingTool ? responseId : null),
+      turnId: turnLedger.bindResponse(responseId) ?? (incomingTool && turnSource === "detected" ? responseId : null),
       epoch: staleRequest ? -1 : (request?.epoch ?? turnEpoch),
       catalogEpoch,
       rendition,
@@ -610,7 +665,16 @@ export async function createRealtimeSession(
   };
 
   const playReply = (responseId: string, text: string, binding: ResponseBinding): void => {
-    if (playingResponses.size > 0 || [...requests.values()].some((request) => request.origins !== null)) return;
+    if (playingResponses.size > 0) {
+      // A host may let the previous turn finish. Start this turn's reply
+      // after that player releases the output.
+      if (abortSpeech !== undefined && !stopRendition && queuedSpeech === undefined &&
+          [...playingResponses].every((id) => responses.get(id)?.epoch !== turnEpoch)) {
+        queuedSpeech = () => playReply(responseId, text, binding);
+      }
+      return;
+    }
+    if ([...requests.values()].some((request) => request.origins !== null)) return;
     const initial = Object.freeze({ responseId, userTurnId: binding.turnId ?? responseId, text });
     let wording: string;
     try {
@@ -625,7 +689,7 @@ export async function createRealtimeSession(
     }
     const reply = Object.freeze({ ...initial, text: wording });
     if (speechOutput === undefined) {
-      if (!sendResponseRequest(undefined, reply)) {
+      if (!sendResponseRequest({ speech: reply })) {
         deliveryLedger.revokeAll();
         continuation = null;
         emitRealtime("speech_failed", responseId);
@@ -637,7 +701,7 @@ export async function createRealtimeSession(
     responses.set(responseId, { ...binding, rendition: true, origins });
     deliveryLedger.bindResponse(responseId, origins);
     const speechWork = createLocalAbortController();
-    inFlightWork.set(responseId, speechWork.abort);
+    abortSpeech = speechWork.abort;
     if (!privateReply) {
       pendingTranscripts.set(responseId, {
         responseId, turnId: binding.turnId, text: wording, resolved: false,
@@ -650,13 +714,25 @@ export async function createRealtimeSession(
     void Promise.resolve().then(() => {
       if (!speechWork.signal.aborted) return speechOutput.speak(reply, speechWork.signal);
     }).then(() => {
-      if (active && !speechWork.signal.aborted) applyPlayback({ kind: "drained", responseId });
+      if (!active || speechWork.signal.aborted) return;
+      const encode = provider.encodeDeliveredReply;
+      if (binding.epoch === turnEpoch && encode !== undefined && !sendEncoded(() => encode.call(provider, wording))) {
+        emitRealtime("channel_send_failed", responseId);
+        failed = true;
+        void stopHandle();
+        return;
+      }
+      applyPlayback({ kind: "drained", responseId });
     }, () => {
       if (!active || speechWork.signal.aborted) return;
       applyPlayback({ kind: "cleared", responseId });
       emitRealtime("speech_failed", responseId);
     }).finally(() => {
-      if (inFlightWork.get(responseId) === speechWork.abort) inFlightWork.delete(responseId);
+      if (abortSpeech !== speechWork.abort) return;
+      abortSpeech = undefined;
+      const next = queuedSpeech;
+      queuedSpeech = undefined;
+      next?.();
     });
   };
 
@@ -667,7 +743,9 @@ export async function createRealtimeSession(
     const binding = responses.get(responseId);
     if (binding === undefined || binding.completed || binding.epoch !== turnEpoch) return;
     binding.completed = true;
+    generatingResponses.delete(responseId);
     if (binding.rendition) {
+      if (binding.playbackSettled) finishPlaybackStatus();
       deliveryLedger.generationCompleted(responseId);
       return;
     }
@@ -713,7 +791,7 @@ export async function createRealtimeSession(
     if (!silentSelection) deliveryLedger.generationCompleted(responseId);
     if (batch === null || batch.calls.length === 0 || publication === null || acceptBatch === null) {
       if (selection?.text) playReply(responseId, selection.text, binding);
-      else if (!playingResponses.size) {
+      else if (!playingResponses.size && !generatingResponses.size) {
         if (silentSelection) {
           spokenOrigins.clear();
           deliveryLedger.revokeAll();
@@ -734,7 +812,10 @@ export async function createRealtimeSession(
       return liveCatalog !== null && current !== null &&
         hostNames(foreignFor(liveCatalog, current, false)).has(name);
     };
-    inFlightWork.set(responseId, work.abort);
+    inFlightWork.set(responseId, () => {
+      work.abort();
+      if (active && localCatalog) rejectTool(responseId, "interrupted");
+    });
     setRuntimeStatus("working");
     const run = async (): Promise<void> => {
       if (!isTurnCurrent()) {
@@ -749,16 +830,20 @@ export async function createRealtimeSession(
       invokeHost(() => options.onToolBatch?.(acceptedBatch));
       if (silentSelection) spokenOrigins.add(responseId);
       try {
-        const result = await executeRealtimeTools(acceptedBatch, {
+        const execution = {
           provider, signal: work.signal, accept, isCurrent, hostAvailable,
           acknowledgedHosts: publication.foreignNames,
           executor: options.executeForeignTool,
           onResult: options.onToolResult,
-        });
+        };
+        let result = await executeRealtimeTools(acceptedBatch, execution);
         if (!isTurnCurrent()) return;
         if (result === "terminal") {
           void stopHandle();
           return;
+        }
+        if (result !== null && !result.stale && !isCurrent()) {
+          result = unavailableToolResults(acceptedBatch, execution, acceptedBatch.calls.length);
         }
         if (result?.stale) {
           spokenOrigins.clear();
@@ -766,7 +851,7 @@ export async function createRealtimeSession(
           continuation = null;
         }
         if (result === null || result.events.some((event) => !isTurnCurrent() || !sendEvent(event)) ||
-            !sendResponseRequest()) {
+            !sendResponseRequest({ afterTools: true })) {
           emitRealtime("follow_up_failed", responseId);
           abandonTurn(false);
         }
@@ -809,46 +894,50 @@ export async function createRealtimeSession(
           if (turnLedger.currentTurnId() === signal.turnId) emitTranscript(Object.freeze({
             turnId: signal.turnId, responseId: null, role: "human", text: "", status: "partial",
           }));
+        } else {
+          transcriptTurn(signal.turnId);
         }
         return;
       case "turn.committed":
         if (turnSource === "detected") startTurn(signal.turnId, false);
+        else transcriptTurn(signal.turnId);
         return;
-      case "turn.transcribing":
+      case "turn.transcribing": {
+        const turnId = transcriptTurn(signal.turnId);
         if (privateReply) return;
         emitTranscript(Object.freeze({
-          turnId: signal.turnId, responseId: null, role: "human",
+          turnId: turnId ?? signal.turnId, responseId: null, role: "human",
           text: signal.text, status: "partial",
         }));
         return;
-      case "turn.transcribed":
+      }
+      case "turn.transcribed": {
         if (turnSource === "detected" && (localCatalog || turnLedger.currentTurnId() === null)) {
           startTurn(signal.turnId, false);
         }
-        if (privateReply) return;
-        emitTranscript(
-          Object.freeze({
-            turnId: signal.turnId,
-            responseId: null,
-            role: "human",
-            text: signal.text,
-            status: "final",
-          }),
-        );
-        if (turnLedger.currentTurnId() === signal.turnId &&
+        const turnId = transcriptTurn(signal.turnId);
+        if (!privateReply) {
+          emitTranscript(Object.freeze({
+            turnId: turnId ?? signal.turnId, responseId: null,
+            role: "human", text: signal.text, status: "final",
+          }));
+        }
+        if (turnId !== null && turnLedger.currentTurnId() === turnId &&
             options.stopIntent?.(signal.text) === true) abandonTurn(true);
         return;
+      }
       case "turn.transcription_failed":
         if (turnSource === "detected" && turnLedger.currentTurnId() === null) {
           startTurn(signal.turnId, false);
         }
         emitTranscript(Object.freeze({
-          turnId: signal.turnId, responseId: null, role: "human", text: "", status: "discarded",
+          turnId: transcriptTurn(signal.turnId) ?? signal.turnId, responseId: null, role: "human", text: "", status: "discarded",
         }));
         return;
       case "response.created": {
         const binding = bindResponse(signal.responseId, signal.requestId);
         if (binding === undefined) return;
+        generatingResponses.add(signal.responseId);
         const boundTurn = binding.turnId;
         if (boundTurn !== null) {
           const pending: PendingAgentTranscript | undefined =
@@ -894,11 +983,17 @@ export async function createRealtimeSession(
       case "response.completed":
         handleCompletedResponse(signal.responseId, signal.raw);
         return;
-      case "tool.requested":
-        if (localCatalog && bindResponse(signal.responseId, undefined, true) !== undefined) {
-          handleCompletedResponse(signal.responseId, signal.raw);
+      case "tool.requested": {
+        if (!localCatalog) return;
+        const binding = bindResponse(signal.responseId, undefined, true);
+        if (binding === undefined) return;
+        if (binding.turnId === null) {
+          rejectTool(signal.responseId, "turn_required");
+          return;
         }
+        handleCompletedResponse(signal.responseId, signal.raw);
         return;
+      }
       case "response.aborted":
         if (responses.get(signal.responseId)?.epoch === turnEpoch) {
           abandonTurn(false);
@@ -993,6 +1088,7 @@ export async function createRealtimeSession(
     turnLedger.reset();
     responses.clear();
     humanTurns.clear();
+    explicitTranscriptTurns.clear();
     for (const responseId of [...pendingTranscripts.keys()]) {
       discardTranscript(responseId);
     }
@@ -1130,8 +1226,7 @@ export async function createRealtimeSession(
       (turnId: string): void => {
         if (turnSource !== "explicit") throw new Error(EXPLICIT_TURN_ERROR);
         if (!validIdentifier(turnId)) return;
-        if (silentSelection) startTurn(turnId, true);
-        else turnLedger.openTurn(turnId);
+        if (active) startTurn(turnId, !localCatalog && (silentSelection || turnLedger.currentTurnId() !== null));
       },
       (text: string): boolean => {
         if (!active) return false;
@@ -1161,7 +1256,7 @@ export async function createRealtimeSession(
         }));
         return true;
       },
-      (request?: RealtimeResponseRequest): boolean => sendResponseRequest(request),
+      (request?: RealtimeResponseRequest): boolean => sendResponseRequest({ request }),
       (instructions: string): boolean => {
         if (!active || localCatalog || continuation !== null || !instructions.trim()) return false;
         continuation = { instructions, epoch: turnEpoch };

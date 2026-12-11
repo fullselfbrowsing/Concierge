@@ -390,6 +390,12 @@ export function createOpenAIRealtimeProvider(
         }
         return Object.freeze({ text: text.join("\n").trim(), discardEvents: Object.freeze(discardEvents) });
       },
+      encodeDeliveredReply(text: string): RealtimeWireEvent {
+        return {
+          type: "conversation.item.create",
+          item: { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+        };
+      },
       encodeSpeech(text: string, requestId: string): RealtimeWireEvent {
         return createResponse({
           conversation: "auto",

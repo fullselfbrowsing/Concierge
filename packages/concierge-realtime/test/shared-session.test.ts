@@ -314,3 +314,143 @@ it("settles a host result as unavailable when navigation supersedes its catalog"
   expect(fake.sent.filter((event) => event.type === "response.create")).toHaveLength(1);
   await handle.stop();
 });
+
+it("invalidates old responses and correlates stop commands to the explicit turn that owned the input", async () => {
+  const stopIntent = vi.fn((text: string) => text === "stop");
+  const { fake, handle, handler } = await open({ turnSource: "explicit", stopIntent });
+  handle.beginTurn("first");
+  fake.emit({ kind: "turn.started", turnId: "audio-one" });
+  fake.emit({ kind: "response.created", responseId: "old" });
+  handle.beginTurn("second");
+  complete(fake, "old", ["lookup"]);
+  fake.emit({ kind: "turn.transcribed", turnId: "audio-one", text: "stop" });
+  expect(stopIntent).not.toHaveBeenCalled();
+  response(fake, "current", ["lookup"]);
+  await vi.waitFor(() => expect(fake.sent.some((e) => e.type === "response.create")).toBe(true));
+  expect(handler).toHaveBeenCalledTimes(1);
+  expect(fake.sent.some((e) => e.call_id === "old-0")).toBe(false);
+  const before = fake.sent.length;
+  fake.emit({ kind: "turn.transcribed", turnId: "audio-two", text: "stop" });
+  expect(stopIntent).toHaveBeenCalledExactlyOnceWith("stop");
+  expect(fake.sent.slice(before)).toEqual([{ type: "response.cancel" }]);
+  await handle.stop();
+});
+
+it.each(["completed-first", "drained-first"])("returns to listening after ordinary playback (%s)", async (order) => {
+  const { fake, handle } = await open();
+  fake.emit({ kind: "response.created", responseId: "r" });
+  fake.emit({ kind: "playback", event: { kind: "started", responseId: "r" } });
+  if (order === "completed-first") complete(fake, "r", []);
+  fake.emit({ kind: "playback", event: { kind: "drained", responseId: "r" } });
+  if (order === "drained-first") complete(fake, "r", []);
+  expect(handle.status()).toBe("listening");
+  await handle.stop();
+});
+
+it("keeps host playback running across barge-in until its real drain", async () => {
+  const interrupt = vi.fn();
+  const onPlayback = vi.fn();
+  const { fake, handle } = await open({
+    provider: fakeProvider({ playback: "host-signalled" }),
+    playbackSource: { deliveryEvidence: "buffer-drain", onPlayback: () => () => {}, interrupt },
+    bargeIn: { stopRendition: false }, onPlayback,
+  });
+  fake.emit({ kind: "response.created", responseId: "audio" });
+  fake.emit({ kind: "playback", event: { kind: "started", responseId: "audio" } });
+  fake.emit({ kind: "turn.started", turnId: "next" });
+  expect(interrupt).not.toHaveBeenCalled();
+  expect(onPlayback.mock.calls.map(([e]) => e.kind)).toEqual(["started"]);
+  fake.emit({ kind: "playback", event: { kind: "drained", responseId: "audio" } });
+  expect(onPlayback.mock.calls.map(([e]) => e.kind)).toEqual(["started", "drained"]);
+  await handle.stop();
+});
+
+it("withholds a page result when navigation is waiting for its catalog acknowledgement", async () => {
+  const onToolResult = vi.fn();
+  const result = Promise.withResolvers<{ ok: true; message: string }>();
+  const handler = vi.fn(() => result.promise);
+  const { fake, handle } = await open({
+    concierge: createConcierge({ stages: [{
+      id: "active", match: (ctx) => ctx.page === "active",
+      actions: [{ ...action("lookup", () => ({ ok: true, message: "" })), handler }],
+    }] }),
+    provider: fakeProvider({
+      encodeToolResults: (outcome) => outcome.rows.map((row) => ({ type: "result", result: row.result })),
+    }),
+    onToolResult,
+  });
+  fake.setAutoAck(false);
+  response(fake, "old-page", ["lookup"]);
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
+  handle.session.setContext({ page: "new" });
+  result.resolve({ ok: true, message: "old-page data" });
+  await vi.waitFor(() => expect(onToolResult).toHaveBeenCalledOnce());
+  expect(onToolResult.mock.calls[0]?.[0].result).toMatchObject({ ok: false, reason: "catalog_stale" });
+  expect(fake.sent).toContainEqual({ type: "result", result: expect.objectContaining({ reason: "catalog_stale" }) });
+  expect(JSON.stringify(fake.sent)).not.toContain("old-page data");
+  await handle.stop();
+});
+
+it.each(["drain", "interrupt", "failure"])("records external speech in OpenAI history only after delivery (%s)", async (ending) => {
+  const provider = createOpenAIRealtimeProvider({ sessionType: "realtime", replyMode: "act-then-speak" });
+  const playback = Promise.withResolvers<void>();
+  const speak = vi.fn(() => playback.promise);
+  const { fake, handle } = await open({
+    provider: { ...provider, decode: (event) => (event as RealtimeSignal).kind ? event as RealtimeSignal : provider.decode(event) },
+    speechOutput: { speak }, replyText: () => "Would you like a receipt?",
+  });
+  fake.emit({ type: "response.created", response: { id: "r" } });
+  fake.emit({ type: "response.done", response: { id: "r", status: "completed", output: [{
+    id: "draft", type: "message", role: "assistant", content: [{ type: "output_text", text: "Draft question." }],
+  }] } });
+  await vi.waitFor(() => expect(speak).toHaveBeenCalledOnce());
+  expect(fake.sent).toContainEqual({ type: "conversation.item.delete", item_id: "draft" });
+  const history = () => fake.sent.filter((event) => event.type === "conversation.item.create");
+  expect(history()).toEqual([]);
+  if (ending === "interrupt") handle.interrupt();
+  if (ending === "failure") playback.reject(new Error("playback failed"));
+  else playback.resolve();
+  await vi.waitFor(() => expect(handle.status()).toBe("listening"));
+  expect(history()).toEqual(ending === "drain" ? [{
+    type: "conversation.item.create",
+    item: { role: "assistant", type: "message", content: [{ type: "output_text", text: "Would you like a receipt?" }] },
+  }] : []);
+  await handle.stop();
+});
+
+it("replaces buffered page output if a later host call is overtaken by navigation", async () => {
+  const host = Promise.withResolvers<string>();
+  const executor = vi.fn(() => host.promise);
+  const { fake, handle } = await open({
+    provider: fakeProvider({ encodeToolResults: (outcome) => outcome.rows.map((row) => ({ type: "page.result", result: row.result })) }),
+    foreignTools: () => [{ name: "inventory" }], executeForeignTool: executor,
+  });
+  response(fake, "mixed", ["lookup", "inventory"]);
+  await vi.waitFor(() => expect(executor).toHaveBeenCalledOnce());
+  handle.session.setContext({ page: "new" });
+  host.resolve("old inventory");
+  await vi.waitFor(() => expect(fake.sent.some((event) => event.type === "response.create")).toBe(true));
+  expect(fake.sent.filter((event) => event.type === "page.result")).toEqual([{
+    type: "page.result", result: expect.objectContaining({ ok: false, reason: "catalog_stale" }),
+  }]);
+  expect(JSON.stringify(fake.sent)).not.toContain("old inventory");
+  await handle.stop();
+});
+
+it("plays the next turn after retained external speech finishes", async () => {
+  const first = Promise.withResolvers<void>();
+  const speak = vi.fn().mockImplementationOnce(() => first.promise).mockResolvedValue(undefined);
+  const { fake, handle } = await open({
+    provider: fakeProvider({ extractReply: (raw) => ({ text: (raw as { text: string }).text, discardEvents: [] }) }),
+    speechOutput: { speak }, bargeIn: { stopRendition: false },
+  });
+  response(fake, "old", [], "First reply");
+  await vi.waitFor(() => expect(speak).toHaveBeenCalledOnce());
+  fake.emit({ kind: "turn.started", turnId: "second" });
+  response(fake, "new", [], "Second reply");
+  expect(speak.mock.calls[0]?.[1].aborted).toBe(false);
+  first.resolve();
+  await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
+  expect(speak.mock.calls[1]?.[0].text).toBe("Second reply");
+  await handle.stop();
+});

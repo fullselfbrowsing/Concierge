@@ -194,6 +194,10 @@ export interface RealtimeProvider {
     text: string;
     discardEvents: ReadonlyArray<RealtimeWireEvent>;
   }>;
+  /** Add the final wording to provider history after external playback drains. */
+  encodeDeliveredReply?(text: string): RealtimeWireEvent;
+  /** Settle a provider-initiated call whose human turn is missing or interrupted. */
+  encodeToolRejection?(responseId: string, reason: "turn_required" | "interrupted"): RealtimeWireEvent;
   encodeSpeech?(text: string, requestId: string): RealtimeWireEvent;
   /** One follow-up after every result event. `null` if the vendor auto-continues. */
   encodeFollowUp(request?: RealtimeResponseRequest, requestId?: string): RealtimeWireEvent | null;

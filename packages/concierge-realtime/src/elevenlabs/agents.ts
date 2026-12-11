@@ -32,6 +32,12 @@ export interface ElevenLabsAgentsConnection {
   onMessage(listener: (event: unknown) => void): void;
   onDisconnect(listener: (details: unknown) => void): void;
   onModeChange?(listener: (mode: "speaking" | "listening") => void): void;
+  onOutgoingMessage?(listener: (event: unknown) => void): void;
+  getRoom?(): {
+    readonly localParticipant: {
+      publishData(data: Uint8Array, options: { reliable: boolean }): Promise<void>;
+    };
+  };
   sendMessage(event: ClientEvent): void | Promise<void>;
   close(): void;
 }
@@ -73,6 +79,10 @@ function readToolCall(event: unknown): Readonly<{ callId: string; name: string; 
     : null;
 }
 
+function interruptedToolResult(callId: string): ClientEvent {
+  return toolResult(callId, { ok: false, reason: "aborted", message: "This turn was interrupted." }, true);
+}
+
 function toolResult(callId: string, value: unknown, isError: boolean): ClientEvent {
   let result: string;
   try {
@@ -107,6 +117,7 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
   let lastInterruptionId: number | null = null;
   const seenCalls = new Set<string>();
   const pendingCalls = new Set<string>();
+  const sendingResults = new Set<string>();
   const sentResults = new Set<string>();
   const events = new Set<(event: unknown) => void>();
   const statuses = new Set<(state: RealtimeChannelState, fault?: RealtimeChannelFault) => void>();
@@ -145,6 +156,7 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
     lastInterruptionId = null;
     seenCalls.clear();
     pendingCalls.clear();
+    sendingResults.clear();
     sentResults.clear();
     if (live !== null) closeMedia(live);
     notify("closed", fault);
@@ -153,24 +165,35 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
   function send(event: ClientEvent): boolean {
     const live = connection;
     if (state !== "open" || live === null) return false;
-    if (event.type === "client_tool_result" && sentResults.has(event.tool_call_id)) return true;
+    const callId = event.type === "client_tool_result" ? event.tool_call_id : undefined;
+    if (callId !== undefined) {
+      if (sentResults.has(callId) || sendingResults.has(callId)) return true;
+      sendingResults.add(callId);
+    }
+    const onFailure = (): void => {
+      if (connection === live) release({ code: "dropped", message: "The ElevenLabs conversation could not send a message." });
+    };
     try {
-      const pending = live.sendMessage(event);
-      if (event.type === "client_tool_result") {
-        sentResults.add(event.tool_call_id);
-        pendingCalls.delete(event.tool_call_id);
-      }
-      void Promise.resolve(pending).catch(() => {
-        if (connection === live) release({ code: "dropped", message: "The ElevenLabs conversation could not send a message." });
-      });
+      // WebRTCConnection.sendMessage absorbs LiveKit publication errors.
+      const room = live.getRoom?.();
+      const pending = room === undefined
+        ? live.sendMessage(event)
+        : room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(event)), { reliable: true });
+      void Promise.resolve(pending).then(() => {
+        if (connection !== live || callId === undefined) return;
+        sendingResults.delete(callId);
+        pendingCalls.delete(callId);
+        sentResults.add(callId);
+      }, onFailure);
       return true;
     } catch {
+      onFailure();
       return false;
     }
   }
 
   function cancelCall(callId: string): void {
-    send(toolResult(callId, { ok: false, reason: "aborted", message: "This turn was interrupted." }, true));
+    send(interruptedToolResult(callId));
   }
 
   function isStaleTurnEvent(id: number | null): boolean {
@@ -199,13 +222,11 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
     }
     if (type === "interruption") {
       const id = eventId(field(event, "interruption_event"));
-      if (id !== null && lastInterruptionId !== null && id <= lastInterruptionId) return;
-      if (id !== null) {
-        lastInterruptionId = id;
-        if (muted && (muteStartedAtId === null || id >= muteStartedAtId)) {
-          confirmedMuteCutoff = id;
-          if (resumeFromId !== null && resumeFromId < id) resumeFromId = null;
-        }
+      if (id === null || isStaleTurnEvent(id) || id === lastInterruptionId) return;
+      lastInterruptionId = id;
+      if (muted && (muteStartedAtId === null || id >= muteStartedAtId)) {
+        confirmedMuteCutoff = id;
+        if (resumeFromId !== null && resumeFromId < id) resumeFromId = null;
       }
       emit(event);
       for (const callId of [...pendingCalls]) cancelCall(callId);
@@ -215,6 +236,8 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
       const id = eventId(field(event, "user_transcription_event"));
       if (id === null || isStaleTurnEvent(id) ||
         (lastUserTurnId !== null && id <= lastUserTurnId)) return;
+      for (const callId of [...pendingCalls]) cancelCall(callId);
+      if (connection !== live) return;
       lastUserTurnId = id;
       rememberTurnEvent(id);
       if (muted) {
@@ -310,6 +333,8 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
           const code = field(details, "reason") === "error" ? "dropped" : "closed-by-peer";
           release({ code, message: "The ElevenLabs conversation disconnected." });
         });
+        // The SDK buffers outgoing notifications until a listener is installed.
+        live.onOutgoingMessage?.(() => {});
         live.onModeChange?.((mode) => {
           if (connection === live && state === "open" && !muted) {
             emit({ type: "concierge.mode", mode });
@@ -464,6 +489,10 @@ export function createElevenLabsAgentsProvider(): RealtimeProvider {
     },
     encodeForeignToolResult(call: RealtimeForeignToolCall, result: unknown): RealtimeWireEvent {
       return toolResult(call.callId, result, field(result, "ok") === false || field(result, "status") === "error");
+    },
+    encodeToolRejection(callId, reason): RealtimeWireEvent {
+      if (reason === "interrupted") return interruptedToolResult(callId);
+      return toolResult(callId, { ok: false, reason: "tool_unavailable", message: "An explicit user turn is required." }, true);
     },
     encodeFollowUp: () => null,
     encodeUserText: (text) => [{ type: "user_message", text }],

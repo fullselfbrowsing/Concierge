@@ -70,6 +70,32 @@ function abortedHostWork(
   });
 }
 
+// Publication waits for the whole batch. If navigation overtakes one call,
+// replace even the earlier buffered outputs while reporting each call once.
+export function unavailableToolResults(batch: ToolBatch, config: ToolExecution, firstUnreported: number): { events: RealtimeWireEvent[]; stale: true } {
+  const events: RealtimeWireEvent[] = [];
+  for (const [index, call] of batch.calls.entries()) {
+    const identity = invocation(batch, call);
+    const onResult = index >= firstUnreported ? config.onResult : undefined;
+    if (config.executor !== undefined && config.provider.encodeForeignToolResult !== undefined &&
+        config.acknowledgedHosts.has(call.name)) {
+      invokeHost(() => onResult?.({ source: "host", call: identity, result: HOST_UNAVAILABLE }));
+      events.push(config.provider.encodeForeignToolResult(identity, HOST_UNAVAILABLE));
+      continue;
+    }
+    const row: DispatchRow = {
+      dispatchId: call.callId,
+      callId: call.callId,
+      name: call.name,
+      outputIndex: call.outputIndex,
+      result: { ok: false, reason: "catalog_stale", message: HOST_UNAVAILABLE.message },
+    };
+    invokeHost(() => onResult?.({ source: "page", call: identity, result: row.result }));
+    events.push(...config.provider.encodeToolResults({ kind: "completed", rows: [row] }));
+  }
+  return { events, stale: true };
+}
+
 export async function executeRealtimeTools(
   batch: ToolBatch,
   config: ToolExecution,
@@ -79,7 +105,6 @@ export async function executeRealtimeTools(
   const calls = batch.calls;
   const hostResult = provider.encodeForeignToolResult;
   const hostEnabled = executor !== undefined && hostResult !== undefined;
-  let stale = false;
   const emitPage = (outcome: BatchDispatchOutcome, group: ReadonlyArray<ToolCall>): void => {
     for (const row of outcome.rows) {
       const call = group.find((candidate) => candidate.callId === row.callId);
@@ -90,32 +115,9 @@ export async function executeRealtimeTools(
     events.push(...provider.encodeToolResults(outcome));
   };
 
-  const emitUnavailable = (group: ReadonlyArray<ToolCall>): void => {
-    stale = true;
-    for (const call of group) {
-      if (hostEnabled && acknowledgedHosts.has(call.name)) {
-        const identity = invocation(batch, call);
-        invokeHost(() => config.onResult?.({ source: "host", call: identity, result: HOST_UNAVAILABLE }));
-        events.push(hostResult.call(provider, identity, HOST_UNAVAILABLE));
-        continue;
-      }
-      const row: DispatchRow = {
-        dispatchId: call.callId,
-        callId: call.callId,
-        name: call.name,
-        outputIndex: call.outputIndex,
-        result: { ok: false, reason: "catalog_stale", message: HOST_UNAVAILABLE.message },
-      };
-      emitPage({ kind: "completed", rows: [row] }, [call]);
-    }
-  };
-
   let index = 0;
   while (index < calls.length && !signal.aborted) {
-    if (!isCurrent()) {
-      emitUnavailable(calls.slice(index));
-      break;
-    }
+    if (!isCurrent()) return unavailableToolResults(batch, config, index);
     const call = calls[index];
     if (call === undefined) break;
     if (hostEnabled && acknowledgedHosts.has(call.name)) {
@@ -124,12 +126,9 @@ export async function executeRealtimeTools(
         ? await abortedHostWork(executor, identity, signal)
         : HOST_UNAVAILABLE;
       if (signal.aborted) return null;
-      if (isCurrent()) {
-        invokeHost(() => config.onResult?.({ source: "host", call: identity, result }));
-        events.push(hostResult.call(provider, identity, result));
-      } else {
-        emitUnavailable([call]);
-      }
+      if (!isCurrent()) return unavailableToolResults(batch, config, index);
+      invokeHost(() => config.onResult?.({ source: "host", call: identity, result }));
+      events.push(hostResult.call(provider, identity, result));
       index++;
       continue;
     }
@@ -143,6 +142,10 @@ export async function executeRealtimeTools(
     const group = calls.slice(start, index);
     const outcome = await accept(Object.freeze({ ...batch, calls: group }));
     if (signal.aborted) return null;
+    if (!isCurrent()) {
+      if (outcome.kind === "terminal") return "terminal";
+      return unavailableToolResults(batch, config, start);
+    }
     if (outcome.kind === "terminal") {
       for (const row of outcome.rows) {
         const terminalCall = group.find((candidate) => candidate.callId === row.callId);
@@ -154,5 +157,5 @@ export async function executeRealtimeTools(
     }
     emitPage(outcome, group);
   }
-  return signal.aborted ? null : { events, stale };
+  return signal.aborted ? null : { events, stale: false };
 }

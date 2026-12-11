@@ -338,3 +338,61 @@ describe("ElevenLabs private token", () => {
     await expect(mint(signal)).rejects.toThrow("ElevenLabs did not issue a conversation token.");
   });
 });
+
+it("requires beginTurn for explicit hosted tools and reports unsupported response requests", async () => {
+  const live = fixture();
+  const host = vi.fn(() => ({ ok: true }));
+  const handle = await createRealtimeSession({
+    concierge: createConcierge({ stages: [{ id: "page", match: () => true, actions: [] }] }),
+    provider: createElevenLabsAgentsProvider(),
+    channel: createElevenLabsAgentsChannel({ connect: async () => live.connection, getConversationToken: async () => "token" }),
+    initialContext: {}, sessionId: "app", turnSource: "explicit", presentOutcome,
+    foreignTools: () => [{ name: "lookup" }], executeForeignTool: host,
+  });
+  await vi.waitFor(() => expect(live.onMessage).toHaveBeenCalledOnce());
+  expect(handle.requestResponse()).toBe(false);
+  live.emit(tool("early", "lookup", 1));
+  expect(host).not.toHaveBeenCalled();
+  expect(live.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ tool_call_id: "early", is_error: true }));
+  handle.beginTurn("human");
+  live.emit(tool("allowed", "lookup", 2));
+  await vi.waitFor(() => expect(live.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ tool_call_id: "allowed", is_error: false })));
+  expect(host).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userTurnId: "human" }), expect.anything());
+  await handle.stop();
+});
+
+it("settles superseded calls and ignores interruptions older than the current transcript", async () => {
+  const { channel, live } = await openChannel();
+  const observer = vi.fn();
+  channel.onEvent(observer);
+  live.emit(transcript(1, "First request"));
+  live.emit(tool("old", "lookup", 2));
+  live.emit(transcript(5, "New request"));
+  live.emit(tool("new", "lookup", 6));
+  const late = { type: "interruption", interruption_event: { event_id: 3 } };
+  live.emit(late);
+  expect(observer).not.toHaveBeenCalledWith(late);
+  expect(live.sendMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tool_call_id: "old", is_error: true }));
+  channel.close();
+});
+
+it("publishes reliable SDK data once and closes on a failed tool result", async () => {
+  const live = fixture();
+  const publication = Promise.withResolvers<void>();
+  const publishData = vi.fn((_data: Uint8Array, _options: { reliable: boolean }) => publication.promise);
+  const outgoing = vi.fn();
+  live.connection.getRoom = () => ({ localParticipant: { publishData } });
+  live.connection.onOutgoingMessage = outgoing;
+  const { channel } = await openChannel(live);
+  expect(outgoing).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
+  live.emit(tool("id", "lookup", 2));
+  const result = { type: "client_tool_result", tool_call_id: "id", is_error: false, result: "done" };
+  expect(channel.send(result)).toBe(true);
+  expect(channel.send(result)).toBe(true);
+  expect(publishData).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), { reliable: true });
+  expect(JSON.parse(new TextDecoder().decode(publishData.mock.calls[0]?.[0]))).toEqual(result);
+  expect(live.sendMessage).not.toHaveBeenCalled();
+  publication.reject(new Error("publish failed"));
+  await vi.waitFor(() => expect(channel.state).toBe("closed"));
+  expect(live.close).toHaveBeenCalledOnce();
+});
