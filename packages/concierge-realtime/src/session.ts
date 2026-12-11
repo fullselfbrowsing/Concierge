@@ -12,6 +12,7 @@ import type {
   ResolvedCatalog,
   Session,
   SessionDiagnostic,
+  StageContext,
   ToolBatch,
   Transport,
   TransportCapabilities,
@@ -23,23 +24,28 @@ import {
 } from "./delivery-ledger.js";
 import {
   createDiagnostic,
+  createBoundedStore,
   createLocalAbortController,
   invokeHost,
   isAbortLike,
   notifyDiagnostic,
+  ownData,
   resolveScheduler,
   validIdentifier,
 } from "./host.js";
 import { createRealtimeTurnLedger } from "./turn-ledger.js";
+import { executeRealtimeTools } from "./tool-execution.js";
 import type {
   RealtimeChannelState,
   RealtimeDiagnostic,
   RealtimeForeignTool,
   RealtimePlaybackEvent,
+  RealtimeResponseRequest,
   RealtimeRuntimeStatus,
   RealtimeSessionHandle,
   RealtimeSessionOptions,
   RealtimeSignal,
+  RealtimeSpeechReply,
   RealtimeTranscriptEvent,
   RealtimeWireEvent,
 } from "./types.js";
@@ -68,10 +74,30 @@ function channelStatus(state: RealtimeChannelState): TransportStatus {
   return "idle";
 }
 
-interface InFlightPublication {
-  readonly revision: CatalogRevision;
+interface CatalogBinding {
+  readonly catalog: ResolvedCatalog;
+  readonly foreignNames: ReadonlySet<string>;
+}
+
+interface InFlightPublication extends CatalogBinding {
   readonly correlationId: string;
   cancelTimeout: (() => void) | undefined;
+}
+
+interface ResponseBinding {
+  readonly publication: CatalogBinding | null;
+  readonly turnId: string | null;
+  readonly epoch: number;
+  readonly catalogEpoch: number;
+  readonly rendition: boolean;
+  readonly origins: ReadonlyArray<string>;
+  completed: boolean;
+  playbackSettled: boolean;
+}
+
+interface ResponseRequest {
+  readonly epoch: number;
+  readonly origins: ReadonlyArray<string> | null;
 }
 
 interface PendingAgentTranscript {
@@ -87,6 +113,8 @@ function createHandle(
   catalogSettled: () => boolean,
   beginTurn: (turnId: string) => void,
   sendUserText: (text: string) => boolean,
+  requestResponse: RealtimeSessionHandle["requestResponse"],
+  requestContinuationAfterPlayback: RealtimeSessionHandle["requestContinuationAfterPlayback"],
   interrupt: () => void,
   resolveTranscript: (
     responseId: string,
@@ -102,6 +130,8 @@ function createHandle(
     catalogSettled,
     beginTurn,
     sendUserText,
+    requestResponse,
+    requestContinuationAfterPlayback,
     interrupt,
     resolveTranscript,
     attachReadbackHash,
@@ -140,6 +170,9 @@ export async function createRealtimeSession(
     options.acknowledgementTimeoutMs ?? DEFAULT_ACK_TIMEOUT_MS;
   const scheduler = resolveScheduler(options.scheduler);
   const playbackSource = options.playbackSource;
+  const speechOutput = options.speechOutput;
+  const silentSelection = provider.extractReply !== undefined;
+  const localCatalog = provider.catalogMode === "local";
   const diagnose = (
     diagnostic: RealtimeDiagnostic | SessionDiagnostic,
   ): void => {
@@ -156,7 +189,7 @@ export async function createRealtimeSession(
   };
 
   let consentGrade: ConsentGrade = options.consentGrade ?? "relayed";
-  if (provider.playback === "host-signalled" && playbackSource === undefined) {
+  if (provider.playback === "host-signalled" && playbackSource === undefined && speechOutput === undefined) {
     if (consentGrade !== "none") emitRealtime("playback_source_missing");
     consentGrade = "none";
   }
@@ -173,7 +206,7 @@ export async function createRealtimeSession(
       turnSource === "explicit" ? "human-attested" : "agent-forgeable",
     parallelCalls: true,
     dynamicCatalog: true,
-    acknowledgesCatalog: true,
+    acknowledgesCatalog: !localCatalog,
   });
 
   const deliveryEvidence =
@@ -203,7 +236,10 @@ export async function createRealtimeSession(
     | null = null;
   let emitAck: ((ack: CatalogAcknowledgement) => void) | null = null;
   let inFlight: InFlightPublication | null = null;
-  let pendingCatalog: ResolvedCatalog | null = null;
+  const pendingCatalogs: ResolvedCatalog[] = [];
+  let acknowledged: CatalogBinding | null = null;
+  let liveCatalog: ResolvedCatalog | null = null;
+  let liveContext: StageContext = options.initialContext;
   let nextCorrelation: number = 0;
   let firstAccepted: boolean = false;
   let resolveFirstAck: (() => void) | null = null;
@@ -211,6 +247,20 @@ export async function createRealtimeSession(
   const inFlightWork: Map<string, () => void> = new Map();
   const pendingTranscripts: Map<string, PendingAgentTranscript> = new Map();
   const statusListeners: Array<(status: TransportStatus) => void> = [];
+  const responses = createBoundedStore<ResponseBinding>(512, 512);
+  const humanTurns = createBoundedStore<true>(128, 128);
+  const requests = new Map<string, ResponseRequest>();
+  const playingResponses = new Set<string>();
+  const spokenOrigins = new Set<string>();
+  const appResponsePrefix = "concierge-response-";
+  let workTail: Promise<void> = Promise.resolve();
+  let responseSequence = 0;
+  let typedTurnSequence = 0;
+  let turnEpoch = 0;
+  let catalogEpoch = 0;
+  let privateReply = false;
+  let continuation: Readonly<{ instructions: string; epoch: number }> | null = null;
+  let continuationReady = false;
 
   const setRuntimeStatus = (next: RealtimeRuntimeStatus): void => {
     if (runtimeStatus === next) return;
@@ -246,6 +296,30 @@ export async function createRealtimeSession(
     }
   };
 
+  const foreignFor = (
+    catalog: ResolvedCatalog,
+    tools: ReadonlyArray<RealtimeForeignTool>,
+    reportCollision: boolean,
+  ): ReadonlyArray<RealtimeForeignTool> => {
+    if (options.executeForeignTool === undefined) return tools;
+    const taken = new Set(catalog.tools.map((tool) => tool.name));
+    const counts = new Map<string, number>();
+    for (const tool of tools) {
+      const name = ownData(tool, "name");
+      if (validIdentifier(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return tools.filter((tool) => {
+      const name = ownData(tool, "name");
+      if (!validIdentifier(name)) return false;
+      if (!taken.has(name) && counts.get(name) === 1) return true;
+      if (reportCollision) emitRealtime("catalog_collision");
+      return false;
+    });
+  };
+
+  const hostNames = (tools: ReadonlyArray<RealtimeForeignTool>): ReadonlySet<string> =>
+    new Set(tools.map((tool) => ownData(tool, "name")).filter(validIdentifier));
+
   const sendEvent = (event: RealtimeWireEvent): boolean => {
     try {
       return channel.send(event);
@@ -254,11 +328,12 @@ export async function createRealtimeSession(
     }
   };
 
-  const acknowledge = (revision: CatalogRevision, accepted: boolean): void => {
-    if (emitAck === null) return;
-    invokeHost(() => {
-      emitAck?.(Object.freeze({ revision, accepted }));
-    });
+  const acknowledge = (publication: CatalogBinding, accepted: boolean): void => {
+    if (accepted) acknowledged = publication;
+    if (emitAck !== null && !localCatalog) {
+      const revision: CatalogRevision = publication.catalog.revision;
+      invokeHost(() => emitAck?.(Object.freeze({ revision, accepted })));
+    }
     if (accepted && !firstAccepted) {
       firstAccepted = true;
       resolveFirstAck?.();
@@ -267,15 +342,23 @@ export async function createRealtimeSession(
     }
   };
 
-  const publishCatalog = (catalog: ResolvedCatalog): void => {
-    if (!active || inFlight !== null) {
-      pendingCatalog = catalog;
-      return;
+  const publishNextCatalog = (): void => {
+    if (!active || inFlight !== null) return;
+    while (pendingCatalogs[0] !== undefined &&
+           pendingCatalogs[0].revision !== liveCatalog?.revision) {
+      const skipped = pendingCatalogs.shift();
+      if (skipped !== undefined) acknowledge({ catalog: skipped, foreignNames: new Set() }, false);
     }
+    const catalog = pendingCatalogs[0];
+    if (catalog === undefined) return;
     const foreignTools: ReadonlyArray<RealtimeForeignTool> | null =
       readForeignTools();
-    if (foreignTools === null) {
-      pendingCatalog = catalog;
+    if (foreignTools === null && !localCatalog) return;
+    const advertised = foreignFor(catalog, foreignTools ?? [], true);
+    const publication = { catalog, foreignNames: hostNames(advertised) };
+    if (localCatalog) {
+      pendingCatalogs.shift();
+      acknowledge(publication, true);
       return;
     }
     nextCorrelation += 1;
@@ -283,29 +366,45 @@ export async function createRealtimeSession(
     let encoded: RealtimeWireEvent;
     try {
       encoded = provider.encodeCatalog(
-        Object.freeze({ catalog, foreignTools, correlationId }),
+        Object.freeze({ catalog, foreignTools: advertised, correlationId }),
       );
     } catch {
-      pendingCatalog = catalog;
       return;
     }
+    const current: InFlightPublication = { ...publication, correlationId, cancelTimeout: undefined };
+    inFlight = current;
+    pendingCatalogs.shift();
     if (!sendEvent(encoded)) {
+      inFlight = null;
+      pendingCatalogs.unshift(catalog);
       emitRealtime("channel_send_failed");
-      pendingCatalog = catalog;
       return;
     }
-    pendingCatalog = null;
-    let cancelTimeout: (() => void) | undefined;
-    if (scheduler !== undefined) {
-      cancelTimeout = scheduler(() => {
-        if (inFlight === null || inFlight.revision !== catalog.revision) return;
+    if (scheduler !== undefined && inFlight === current) {
+      current.cancelTimeout = scheduler(() => {
+        if (inFlight !== current) return;
         inFlight = null;
         emitRealtime("catalog_unacknowledged");
-        acknowledge(catalog.revision, false);
-        if (pendingCatalog !== null) publishCatalog(pendingCatalog);
+        acknowledge(current, false);
+        if (!provider.echoesCorrelationId) {
+          failed = true;
+          void stopHandle();
+          return;
+        }
+        publishNextCatalog();
       }, acknowledgementTimeoutMs);
     }
-    inFlight = { revision: catalog.revision, correlationId, cancelTimeout };
+  };
+
+  const publishCatalog = (catalog: ResolvedCatalog): void => {
+    liveCatalog ??= catalog;
+    if (
+      inFlight?.catalog.revision !== catalog.revision &&
+      !pendingCatalogs.some((pending) => pending.revision === catalog.revision)
+    ) {
+      pendingCatalogs.push(catalog);
+    }
+    publishNextCatalog();
   };
 
   const settleInFlight = (accepted: boolean, rejected?: boolean): void => {
@@ -314,13 +413,18 @@ export async function createRealtimeSession(
     current.cancelTimeout?.();
     inFlight = null;
     if (rejected === true) emitRealtime("catalog_rejected");
-    acknowledge(current.revision, accepted);
-    if (pendingCatalog !== null) publishCatalog(pendingCatalog);
+    acknowledge(current, accepted);
+    publishNextCatalog();
+    if (accepted && inFlight === null && pendingCatalogs.length === 0 &&
+        liveCatalog?.revision !== current.catalog.revision) {
+      coreSession?.setContext(liveContext);
+    }
+    flushContinuation();
   };
 
   const matchesPublication = (correlationId: string | null): boolean => {
     if (inFlight === null) return false;
-    if (provider.echoesCorrelationId) {
+    if (provider.echoesCorrelationId || correlationId?.startsWith("concierge-su-") === true) {
       return correlationId === inFlight.correlationId;
     }
     return true;
@@ -360,18 +464,77 @@ export async function createRealtimeSession(
     );
   };
 
+  function sendResponseRequest(request?: RealtimeResponseRequest, speech?: RealtimeSpeechReply): boolean {
+    if (!active || requests.size >= 16) return false;
+    const requestId = `${appResponsePrefix}${++responseSequence}`;
+    let event: RealtimeWireEvent | null | undefined;
+    try {
+      event = speech === undefined
+        ? provider.encodeFollowUp(request, requestId)
+        : provider.encodeSpeech?.(speech.text, requestId);
+    } catch {
+      return false;
+    }
+    if (event == null) return speech === undefined && request === undefined;
+    if (provider.correlatesResponseRequests === true || speech !== undefined) {
+      requests.set(requestId, {
+        epoch: turnEpoch,
+        origins: speech === undefined ? null : [...spokenOrigins],
+      });
+    }
+    if (sendEvent(event)) return true;
+    requests.delete(requestId);
+    return false;
+  }
+
+  function flushContinuation(): void {
+    if (!continuationReady || continuation === null || inFlight !== null ||
+        pendingCatalogs.length !== 0 || liveCatalog?.revision !== acknowledged?.catalog.revision) return;
+    const next = continuation;
+    continuation = null;
+    continuationReady = false;
+    if (next.epoch !== turnEpoch) return;
+    if (!sendResponseRequest({ instructions: next.instructions })) {
+      deliveryLedger.revokeAll();
+      emitRealtime("follow_up_failed");
+    }
+  }
+
   const applyPlayback = (event: RealtimePlaybackEvent): void => {
+    const binding = responses.get(event.responseId);
+    if (binding === undefined || binding.playbackSettled ||
+        (silentSelection && !binding.rendition)) return;
+    if (binding.epoch !== turnEpoch) {
+      if (!silentSelection && revokeOn === "playback-cleared") {
+        if (event.kind === "drained") deliveryLedger.playbackDrained(event.responseId);
+        else if (event.kind === "cleared") deliveryLedger.playbackCleared(event.responseId);
+      }
+      return;
+    }
     if (event.kind === "started") {
+      if (playingResponses.has(event.responseId)) return;
+      playingResponses.add(event.responseId);
       deliveryLedger.playbackStarted(event.responseId);
-      return;
+      if (silentSelection) setRuntimeStatus("speaking");
+    } else {
+      const wasPlaying = playingResponses.delete(event.responseId);
+      if (event.kind === "drained") {
+        if (!wasPlaying) return;
+        binding.playbackSettled = true;
+        deliveryLedger.playbackDrained(event.responseId);
+        finalizeTranscript(event.responseId);
+        continuationReady = continuation !== null;
+      } else {
+        binding.playbackSettled = true;
+        deliveryLedger.playbackCleared(event.responseId);
+        discardTranscript(event.responseId);
+        continuation = null;
+        continuationReady = false;
+      }
+      if (silentSelection) setRuntimeStatus("listening");
     }
-    if (event.kind === "drained") {
-      deliveryLedger.playbackDrained(event.responseId);
-      finalizeTranscript(event.responseId);
-      return;
-    }
-    deliveryLedger.playbackCleared(event.responseId);
-    discardTranscript(event.responseId);
+    invokeHost(() => options.onPlayback?.(event));
+    flushContinuation();
   };
 
   const abortInFlightWork = (): void => {
@@ -380,114 +543,244 @@ export async function createRealtimeSession(
     for (const abort of aborts) invokeHost(abort);
   };
 
-  const interruptNow = (): void => {
-    if (stopRendition) {
-      let encoded: RealtimeWireEvent | null;
+  const abandonTurn = (notifyProvider: boolean): void => {
+    turnEpoch++;
+    requests.clear();
+    continuation = null;
+    continuationReady = false;
+    privateReply = false;
+    spokenOrigins.clear();
+    if (notifyProvider && stopRendition) {
       try {
-        encoded = provider.encodeInterrupt();
+        const cancel = provider.encodeInterrupt();
+        const clear = playingResponses.size > 0 && speechOutput === undefined
+          ? provider.encodePlaybackInterrupt?.()
+          : null;
+        if (cancel !== null && !sendEvent(cancel)) emitRealtime("channel_send_failed");
+        if (clear != null && !sendEvent(clear)) emitRealtime("channel_send_failed");
       } catch {
-        encoded = null;
-      }
-      if (encoded !== null && !sendEvent(encoded)) {
         emitRealtime("channel_send_failed");
       }
-      if (playbackSource !== undefined) {
-        for (const responseId of pendingTranscripts.keys()) {
-          invokeHost(() => {
-            playbackSource.interrupt(responseId);
-          });
-        }
-      }
     }
-    if (abortWork) abortInFlightWork();
-    deliveryLedger.revokeAll(
-      Object.freeze({ retainPlaying: revokeOn === "playback-cleared" }),
-    );
+    for (const responseId of playingResponses) {
+      invokeHost(() => playbackSource?.interrupt(responseId));
+      invokeHost(() => options.onPlayback?.({ kind: "cleared", responseId }));
+    }
+    playingResponses.clear();
+    for (const responseId of pendingTranscripts.keys()) discardTranscript(responseId);
+    if (abortWork || silentSelection || localCatalog) abortInFlightWork();
+    deliveryLedger.revokeAll(Object.freeze({
+      retainPlaying: !silentSelection && revokeOn === "playback-cleared" && notifyProvider,
+    }));
+    if (active && runtimeStatus !== "connecting") setRuntimeStatus("listening");
   };
 
-  const emitResults = (outcome: BatchDispatchOutcome): void => {
-    if (!active) return;
-    if (outcome.kind === "terminal") return;
-    let encoded: ReadonlyArray<RealtimeWireEvent>;
+  const startTurn = (turnId: string, notifyProvider: boolean): void => {
+    if (humanTurns.get(turnId) === true) return;
+    humanTurns.set(turnId, true);
+    abandonTurn(notifyProvider);
+    turnLedger.openTurn(turnId);
+  };
+
+  const bindResponse = (responseId: string, requestId?: string, incomingTool = false): ResponseBinding | undefined => {
+    if (responses.get(responseId) !== undefined) return undefined;
+    const request = requestId === undefined ? undefined : requests.get(requestId);
+    if (requestId !== undefined) requests.delete(requestId);
+    const rendition = request?.origins != null;
+    const staleRequest = requestId?.startsWith(appResponsePrefix) === true && request === undefined;
+    const binding: ResponseBinding = {
+      publication: acknowledged,
+      turnId: turnLedger.bindResponse(responseId) ?? (incomingTool ? responseId : null),
+      epoch: staleRequest ? -1 : (request?.epoch ?? turnEpoch),
+      catalogEpoch,
+      rendition,
+      origins: request?.origins ?? [],
+      completed: false,
+      playbackSettled: false,
+    };
+    responses.set(responseId, binding);
+    if (binding.epoch !== turnEpoch) return undefined;
+    if (rendition) {
+      deliveryLedger.bindResponse(responseId, binding.origins);
+      for (const origin of binding.origins) spokenOrigins.delete(origin);
+    } else if (!silentSelection && !incomingTool) {
+      deliveryLedger.bindResponse(responseId);
+    }
+    return binding;
+  };
+
+  const playReply = (responseId: string, text: string, binding: ResponseBinding): void => {
+    if (playingResponses.size > 0 || [...requests.values()].some((request) => request.origins !== null)) return;
+    const initial = Object.freeze({ responseId, userTurnId: binding.turnId ?? responseId, text });
+    let wording: string;
     try {
-      encoded = provider.encodeToolResults(outcome);
+      wording = (options.replyText?.(initial) ?? text).trim();
     } catch {
-      emitRealtime("follow_up_failed");
+      wording = "";
+    }
+    if (wording.length === 0 || binding.epoch !== turnEpoch) {
+      deliveryLedger.revokeAll();
+      continuation = null;
       return;
     }
-    for (const event of encoded) {
-      if (!sendEvent(event)) {
-        emitRealtime("follow_up_failed");
-        return;
+    const reply = Object.freeze({ ...initial, text: wording });
+    if (speechOutput === undefined) {
+      if (!sendResponseRequest(undefined, reply)) {
+        deliveryLedger.revokeAll();
+        continuation = null;
+        emitRealtime("speech_failed", responseId);
       }
-    }
-    let followUp: RealtimeWireEvent | null;
-    try {
-      followUp = provider.encodeFollowUp();
-    } catch {
-      emitRealtime("follow_up_failed");
       return;
     }
-    if (followUp !== null && !sendEvent(followUp)) {
-      emitRealtime("follow_up_failed");
+    const origins = [...spokenOrigins];
+    spokenOrigins.clear();
+    responses.set(responseId, { ...binding, rendition: true, origins });
+    deliveryLedger.bindResponse(responseId, origins);
+    const speechWork = createLocalAbortController();
+    inFlightWork.set(responseId, speechWork.abort);
+    if (!privateReply) {
+      pendingTranscripts.set(responseId, {
+        responseId, turnId: binding.turnId, text: wording, resolved: false,
+      });
+      emitTranscript(Object.freeze({
+        turnId: reply.userTurnId, responseId, role: "agent", text: wording, status: "pending",
+      }));
     }
+    applyPlayback({ kind: "started", responseId });
+    void Promise.resolve().then(() => {
+      if (!speechWork.signal.aborted) return speechOutput.speak(reply, speechWork.signal);
+    }).then(() => {
+      if (active && !speechWork.signal.aborted) applyPlayback({ kind: "drained", responseId });
+    }, () => {
+      if (!active || speechWork.signal.aborted) return;
+      applyPlayback({ kind: "cleared", responseId });
+      emitRealtime("speech_failed", responseId);
+    }).finally(() => {
+      if (inFlightWork.get(responseId) === speechWork.abort) inFlightWork.delete(responseId);
+    });
   };
 
   const handleCompletedResponse = (
     responseId: string,
     raw: unknown,
   ): void => {
-    const catalog: ResolvedCatalog | null = coreSession?.catalog() ?? null;
-    const userTurnId: string | null =
-      turnLedger.turnOf(responseId) ?? turnLedger.currentTurnId();
-    if (catalog === null || userTurnId === null) {
-      emitRealtime("batch_extract_failed", responseId);
+    const binding = responses.get(responseId);
+    if (binding === undefined || binding.completed || binding.epoch !== turnEpoch) return;
+    binding.completed = true;
+    if (binding.rendition) {
       deliveryLedger.generationCompleted(responseId);
-      setRuntimeStatus("listening");
       return;
     }
-    deliveryLedger.rememberOriginTurn(responseId, userTurnId);
-    const work = createLocalAbortController();
-    inFlightWork.set(responseId, () => work.abort());
-    let batch: ToolBatch | null;
+    let selection: ReturnType<NonNullable<typeof provider.extractReply>> | undefined;
     try {
-      batch = provider.extractBatch(
-        Object.freeze({
+      selection = provider.extractReply?.(raw);
+    } catch {
+      emitRealtime("provider_decode_failed", responseId);
+      abandonTurn(false);
+      return;
+    }
+    if (selection?.discardEvents.some((event) => !sendEvent(event))) {
+      emitRealtime("channel_send_failed", responseId);
+      failed = true;
+      void stopHandle();
+      return;
+    }
+    const publication = binding.publication;
+    const userTurnId = binding.turnId;
+    const work = createLocalAbortController();
+    const isTurnCurrent = (): boolean => active && !work.signal.aborted && binding.epoch === turnEpoch;
+    let batch: ToolBatch | null = null;
+    if (publication !== null && userTurnId !== null) {
+      deliveryLedger.rememberOriginTurn(responseId, userTurnId);
+      const defer = deliveryLedger.deferFor(responseId);
+      try {
+        batch = provider.extractBatch(Object.freeze({
           raw,
           sessionId: options.sessionId,
           userTurnId,
-          catalogRevision: catalog.revision,
+          catalogRevision: publication.catalog.revision,
           signal: work.signal,
-          deferUntilDelivered: deliveryLedger.deferFor(responseId),
-        }),
-      );
-    } catch {
-      batch = null;
-      emitRealtime("batch_extract_failed", responseId);
+          deferUntilDelivered: consentGrade === "none" ? undefined : (effect: Parameters<typeof defer>[0]) => {
+            if (isTurnCurrent()) defer(effect);
+            else invokeHost(() => effect({ responseId, outcome: "interrupted" }));
+          },
+        }));
+      } catch {
+        emitRealtime("batch_extract_failed", responseId);
+      }
     }
-    deliveryLedger.generationCompleted(responseId);
-    if (batch === null) {
-      inFlightWork.delete(responseId);
-      setRuntimeStatus("listening");
+
+    if (!silentSelection) deliveryLedger.generationCompleted(responseId);
+    if (batch === null || batch.calls.length === 0 || publication === null || acceptBatch === null) {
+      if (selection?.text) playReply(responseId, selection.text, binding);
+      else if (!playingResponses.size) {
+        if (silentSelection) {
+          spokenOrigins.clear();
+          deliveryLedger.revokeAll();
+        }
+        setRuntimeStatus("listening");
+      }
       return;
     }
-    const accept: typeof acceptBatch = acceptBatch;
-    if (accept === null) {
-      inFlightWork.delete(responseId);
-      setRuntimeStatus("listening");
-      return;
-    }
+
+    const acceptedBatch: ToolBatch = batch;
+    const accept = acceptBatch;
+    const isCurrent = (): boolean => isTurnCurrent() &&
+      binding.catalogEpoch === catalogEpoch &&
+      liveCatalog?.revision === publication.catalog.revision &&
+      coreSession?.catalog()?.revision === publication.catalog.revision;
+    const hostAvailable = (name: string): boolean => {
+      const current = readForeignTools();
+      return liveCatalog !== null && current !== null &&
+        hostNames(foreignFor(liveCatalog, current, false)).has(name);
+    };
+    inFlightWork.set(responseId, work.abort);
     setRuntimeStatus("working");
-    void accept(batch)
-      .then((outcome) => {
+    const run = async (): Promise<void> => {
+      if (!isTurnCurrent()) {
         inFlightWork.delete(responseId);
-        emitResults(outcome);
-        if (active && runtimeStatus === "working") setRuntimeStatus("listening");
-      })
-      .catch(() => {
+        return;
+      }
+      try {
+        if (options.transcriptPolicy?.(acceptedBatch) === "private") privateReply = true;
+      } catch {
+        privateReply = true;
+      }
+      invokeHost(() => options.onToolBatch?.(acceptedBatch));
+      if (silentSelection) spokenOrigins.add(responseId);
+      try {
+        const result = await executeRealtimeTools(acceptedBatch, {
+          provider, signal: work.signal, accept, isCurrent, hostAvailable,
+          acknowledgedHosts: publication.foreignNames,
+          executor: options.executeForeignTool,
+          onResult: options.onToolResult,
+        });
+        if (!isTurnCurrent()) return;
+        if (result === "terminal") {
+          void stopHandle();
+          return;
+        }
+        if (result?.stale) {
+          spokenOrigins.clear();
+          deliveryLedger.revokeAll();
+          continuation = null;
+        }
+        if (result === null || result.events.some((event) => !isTurnCurrent() || !sendEvent(event)) ||
+            !sendResponseRequest()) {
+          emitRealtime("follow_up_failed", responseId);
+          abandonTurn(false);
+        }
+      } catch {
+        if (isTurnCurrent()) {
+          emitRealtime("follow_up_failed", responseId);
+          abandonTurn(false);
+        }
+      } finally {
         inFlightWork.delete(responseId);
         if (active && runtimeStatus === "working") setRuntimeStatus("listening");
-      });
+      }
+    };
+    workTail = workTail.then(run, run);
   };
 
   const handleSignal = (signal: RealtimeSignal): void => {
@@ -495,9 +788,7 @@ export async function createRealtimeSession(
       case "ignored":
         return;
       case "session.ready":
-        if (pendingCatalog !== null && inFlight === null) {
-          publishCatalog(pendingCatalog);
-        }
+        publishNextCatalog();
         return;
       case "session.configured":
         if (!matchesPublication(signal.correlationId)) return;
@@ -513,14 +804,28 @@ export async function createRealtimeSession(
         void stopHandle();
         return;
       case "turn.started":
-        turnLedger.openTurn(signal.turnId);
-        interruptNow();
+        if (turnSource === "detected") {
+          startTurn(signal.turnId, true);
+          if (turnLedger.currentTurnId() === signal.turnId) emitTranscript(Object.freeze({
+            turnId: signal.turnId, responseId: null, role: "human", text: "", status: "partial",
+          }));
+        }
         return;
       case "turn.committed":
-        turnLedger.openTurn(signal.turnId);
+        if (turnSource === "detected") startTurn(signal.turnId, false);
+        return;
+      case "turn.transcribing":
+        if (privateReply) return;
+        emitTranscript(Object.freeze({
+          turnId: signal.turnId, responseId: null, role: "human",
+          text: signal.text, status: "partial",
+        }));
         return;
       case "turn.transcribed":
-        turnLedger.openTurn(signal.turnId);
+        if (turnSource === "detected" && (localCatalog || turnLedger.currentTurnId() === null)) {
+          startTurn(signal.turnId, false);
+        }
+        if (privateReply) return;
         emitTranscript(
           Object.freeze({
             turnId: signal.turnId,
@@ -530,14 +835,21 @@ export async function createRealtimeSession(
             status: "final",
           }),
         );
-        if (options.stopIntent?.(signal.text) === true) interruptNow();
+        if (turnLedger.currentTurnId() === signal.turnId &&
+            options.stopIntent?.(signal.text) === true) abandonTurn(true);
         return;
       case "turn.transcription_failed":
-        turnLedger.openTurn(signal.turnId);
+        if (turnSource === "detected" && turnLedger.currentTurnId() === null) {
+          startTurn(signal.turnId, false);
+        }
+        emitTranscript(Object.freeze({
+          turnId: signal.turnId, responseId: null, role: "human", text: "", status: "discarded",
+        }));
         return;
       case "response.created": {
-        const boundTurn: string | null = turnLedger.bindResponse(signal.responseId);
-        deliveryLedger.bindResponse(signal.responseId);
+        const binding = bindResponse(signal.responseId, signal.requestId);
+        if (binding === undefined) return;
+        const boundTurn = binding.turnId;
         if (boundTurn !== null) {
           const pending: PendingAgentTranscript | undefined =
             pendingTranscripts.get(signal.responseId);
@@ -547,7 +859,20 @@ export async function createRealtimeSession(
         return;
       }
       case "response.transcript": {
-        const turnId: string | null = turnLedger.turnOf(signal.responseId);
+        const binding = responses.get(signal.responseId);
+        if (privateReply || (silentSelection && !binding?.rendition) ||
+            (binding !== undefined && binding.epoch !== turnEpoch)) return;
+        const turnId = binding?.turnId ?? turnLedger.currentTurnId();
+        if (signal.final === true) {
+          emitTranscript(Object.freeze({
+            turnId: turnId ?? signal.responseId,
+            responseId: signal.responseId,
+            role: "agent",
+            text: signal.text,
+            status: "final",
+          }));
+          return;
+        }
         const pending: PendingAgentTranscript = {
           responseId: signal.responseId,
           turnId,
@@ -569,7 +894,15 @@ export async function createRealtimeSession(
       case "response.completed":
         handleCompletedResponse(signal.responseId, signal.raw);
         return;
+      case "tool.requested":
+        if (localCatalog && bindResponse(signal.responseId, undefined, true) !== undefined) {
+          handleCompletedResponse(signal.responseId, signal.raw);
+        }
+        return;
       case "response.aborted":
+        if (responses.get(signal.responseId)?.epoch === turnEpoch) {
+          abandonTurn(false);
+        }
         inFlightWork.get(signal.responseId)?.();
         inFlightWork.delete(signal.responseId);
         deliveryLedger.playbackCleared(signal.responseId);
@@ -578,20 +911,33 @@ export async function createRealtimeSession(
           setRuntimeStatus("listening");
         }
         return;
+      case "response.interrupted":
+        abandonTurn(false);
+        return;
+      case "provider.status":
+        setRuntimeStatus(signal.status);
+        return;
       case "playback":
         applyPlayback(signal.event);
         return;
       case "error":
-        diagnose(
-          Object.freeze({
-            code: "channel_fault" as const,
-            message: createDiagnostic("channel_fault").message,
-          }),
-        );
-        if (!signal.recoverable) {
-          failed = true;
-          void stopHandle();
+        if (signal.recoverable) {
+          const requestId = signal.requestId;
+          const request = requestId === undefined ? undefined : requests.get(requestId);
+          if (requestId !== undefined && request !== undefined) {
+            requests.delete(requestId);
+            if (request.origins !== null) {
+              deliveryLedger.revokeAll();
+              spokenOrigins.clear();
+              continuation = null;
+            }
+          }
+          emitRealtime("response_request_rejected");
+          return;
         }
+        emitRealtime("channel_fault");
+        failed = true;
+        void stopHandle();
         return;
       default:
         return;
@@ -612,9 +958,7 @@ export async function createRealtimeSession(
 
   const onChannelState = (state: RealtimeChannelState): void => {
     emitTransportStatus(channelStatus(state));
-    if (state === "open" && pendingCatalog !== null && inFlight === null) {
-      publishCatalog(pendingCatalog);
-    }
+    if (state === "open") publishNextCatalog();
     if (state === "closed" && active) {
       failed = true;
       emitRealtime("channel_fault");
@@ -625,21 +969,30 @@ export async function createRealtimeSession(
   let unsubscribeEvents: () => void = () => {};
   let unsubscribeState: () => void = () => {};
   let unsubscribePlayback: () => void = () => {};
+  const onAbort = (): void => { void stopHandle(); };
 
   function stopHandle(): Promise<void> {
     if (stopPromise !== null) return stopPromise;
     active = false;
     generation += 1;
+    options.signal?.removeEventListener("abort", onAbort);
     connection.abort();
     inFlight?.cancelTimeout?.();
     inFlight = null;
-    pendingCatalog = null;
+    pendingCatalogs.length = 0;
+    acknowledged = null;
+    rejectFirstAck?.(new Error(START_ERROR));
+    rejectFirstAck = null;
+    resolveFirstAck = null;
+    abandonTurn(false);
     abortInFlightWork();
     invokeHost(unsubscribeEvents);
     invokeHost(unsubscribeState);
     invokeHost(unsubscribePlayback);
     deliveryLedger.reset();
     turnLedger.reset();
+    responses.clear();
+    humanTurns.clear();
     for (const responseId of [...pendingTranscripts.keys()]) {
       discardTranscript(responseId);
     }
@@ -657,6 +1010,8 @@ export async function createRealtimeSession(
   }
 
   try {
+    if (options.signal?.aborted === true) throw new Error(START_ERROR);
+    options.signal?.addEventListener("abort", onAbort);
     unsubscribeEvents = channel.onEvent(onChannelEvent);
     unsubscribeState = channel.onStateChange((state, fault) => {
       if (fault !== undefined && active) {
@@ -754,33 +1109,66 @@ export async function createRealtimeSession(
     }
 
     setRuntimeStatus("listening");
+    const runningSession = coreSession;
+    const session: Session = Object.freeze({
+      ...runningSession,
+      setContext(context: StageContext): void {
+        if (!active) return;
+        liveContext = context;
+        const nextCatalog = options.concierge.resolveCatalog(context);
+        if (nextCatalog.revision !== liveCatalog?.revision) catalogEpoch++;
+        liveCatalog = nextCatalog;
+        runningSession.setContext(context);
+      },
+      stop: stopHandle,
+    });
     return createHandle(
-      coreSession,
+      session,
       () => runtimeStatus,
-      () => inFlight === null && pendingCatalog === null,
+      () => inFlight === null && pendingCatalogs.length === 0 &&
+        liveCatalog?.revision === acknowledged?.catalog.revision,
       (turnId: string): void => {
         if (turnSource !== "explicit") throw new Error(EXPLICIT_TURN_ERROR);
         if (!validIdentifier(turnId)) return;
-        turnLedger.openTurn(turnId);
+        if (silentSelection) startTurn(turnId, true);
+        else turnLedger.openTurn(turnId);
       },
       (text: string): boolean => {
         if (!active) return false;
         let events: ReadonlyArray<RealtimeWireEvent>;
+        const requestId = provider.correlatesResponseRequests === true
+          ? `${appResponsePrefix}${++responseSequence}`
+          : undefined;
         try {
-          events = provider.encodeUserText(text);
+          events = provider.encodeUserText(text, requestId);
         } catch {
           return false;
         }
+        const typedTurnId = turnSource === "detected"
+          ? `concierge-text-${++typedTurnSequence}`
+          : null;
+        if (typedTurnId !== null) startTurn(typedTurnId, !localCatalog);
+        if (requestId !== undefined) requests.set(requestId, { epoch: turnEpoch, origins: null });
         for (const event of events) {
           if (!sendEvent(event)) {
             emitRealtime("channel_send_failed");
+            abandonTurn(false);
             return false;
           }
         }
+        if (typedTurnId !== null) emitTranscript(Object.freeze({
+          turnId: typedTurnId, responseId: null, role: "human", text, status: "final",
+        }));
+        return true;
+      },
+      (request?: RealtimeResponseRequest): boolean => sendResponseRequest(request),
+      (instructions: string): boolean => {
+        if (!active || localCatalog || continuation !== null || !instructions.trim()) return false;
+        continuation = { instructions, epoch: turnEpoch };
         return true;
       },
       (): void => {
-        if (active) interruptNow();
+        if (active) abandonTurn(true);
       },
       (responseId: string, decision: "retain" | "discard"): void => {
         if (decision === "discard") discardTranscript(responseId);

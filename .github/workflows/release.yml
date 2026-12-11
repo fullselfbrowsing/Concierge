@@ -230,7 +230,7 @@ jobs:
         working-directory: ${{ runner.temp }}/release-example
         run: node ./node_modules/@playwright/test/cli.js install --with-deps chromium firefox webkit
 
-      - name: Exercise the signed bridge in every release browser
+      - name: Exercise the signed bridge and speech playback in every release browser
         working-directory: ${{ runner.temp }}/release-example
         env:
           CONCIERGE_RELEASE_BROWSERS: "1"
@@ -293,8 +293,16 @@ jobs:
           }
           const seal = JSON.parse(readFileSync(join(directory, "release-seal.json"), "utf8"));
           const { contentDigest, ...body } = seal;
+          const releaseLineDigests = {
+            "0.4": "d650e2ac9707867db77b5f7b8fd2dd97f8fd0399f578a991091c73ee791dca73",
+            "0.5": "846defdd4852dabaedeefd5679d995a15752ae1bb9af1aa4d7bdce96c8f6cd09",
+          };
+          const releaseLineDigest = Object.hasOwn(releaseLineDigests, seal.releaseLine)
+            ? releaseLineDigests[seal.releaseLine]
+            : undefined;
           if (
             sha256(stableJson(body)) !== contentDigest ||
+            releaseLineDigest === undefined || seal.packageSetSha256 !== releaseLineDigest ||
             seal.repository !== process.env.GITHUB_REPOSITORY ||
             seal.commit !== process.env.GITHUB_SHA ||
             seal.runId !== process.env.GITHUB_RUN_ID ||
@@ -305,9 +313,9 @@ jobs:
           ) throw new Error("release seal identity or digest drifted");
 
           const pinned = {
-            "config.mjs": "17f2f25fd40aea7d99024c0da5c7fc8b137dc272646fa1b8d47947bfb3735866",
+            "config.mjs": "462cdd99d19027fe03a008ebef92309030647caf3f0c653531f1f4f836302ce1",
             "release-publisher.mjs": "e78adc75f57feec3b003b0f4929b55a69b6e873908f7850a4e875fd77315dcc7",
-            "release-line.json": "d650e2ac9707867db77b5f7b8fd2dd97f8fd0399f578a991091c73ee791dca73",
+            "release-line.json": releaseLineDigest,
           };
           const expected = ["release-seal.json"];
           for (const record of seal.tools) {

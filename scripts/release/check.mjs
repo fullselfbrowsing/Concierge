@@ -3,14 +3,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  APPROVED_RELEASE_LINES,
   ROOT,
   assert,
   exactKeys,
   isReleaseLineVersion,
   isStableVersion,
   loadReleaseLine,
+  loadReleaseLineForVersion,
   pathInsideRoot,
   sha256File,
+  sourceCorePeerTarget,
 } from "./config.mjs";
 
 const MODES = Object.freeze(["config", "source", "release", "workflow", "all"]);
@@ -85,17 +88,11 @@ function assertPackageManifest(config, spec, manifest, mode) {
 
   if (spec.requiresCore) {
     const corePeer = manifest.peerDependencies?.[CORE];
-    const canonical = corePeer === "workspace:^";
-    const transitionMatch = /^workspace:\^(\d+\.\d+\.\d+) \|\| \^(\d+\.\d+\.\d+)$/u.exec(
-      corePeer ?? "",
-    );
-    const transition = transitionMatch !== null &&
-      isReleaseLineVersion(transitionMatch[2], config.releaseLine);
-    assert(
-      canonical || (mode !== "release" && transition),
-      "PACKAGE_CORE_PEER",
-      `${spec.name} must use canonical workspace:^ or a bounded ${config.releaseLine} transition`,
-    );
+    if (mode === "release") {
+      assert(corePeer === "workspace:^", "PACKAGE_CORE_PEER", `${spec.name} must publish with workspace:^`);
+    } else {
+      sourceCorePeerTarget(corePeer, manifest.version);
+    }
     assert(
       manifest.devDependencies?.[CORE] === "workspace:*" &&
         manifest.dependencies?.[CORE] === undefined,
@@ -210,6 +207,11 @@ function checkSource(config, mode) {
       .map((manifest) => `${manifest.name}@${manifest.version}`)
       .join(", ")}`,
   );
+  assert(
+    new Set(manifests.slice(1).map((manifest) => manifest.peerDependencies[CORE])).size === 1,
+    "PACKAGE_CORE_PEER",
+    "all adapters must declare the same source core peer",
+  );
   checkChangesets(config);
   checkContractV4();
   return manifests[0].version;
@@ -242,23 +244,23 @@ function checkWorkflow(config) {
     "live release workflow must not use historical tooling, npm tokens, or digest placeholders",
   );
   // **The release line digested here is the one `seal.mjs` actually ships.**
-  // `seal.mjs` copies `config.path` into the sealed bundle as
-  // `release-line.json`, and `config.path` is the live line. Digesting the
-  // retired 0.3 file instead made this gate and the publish launcher disagree
-  // about the same sealed name: the gate could pass while `publish` was
-  // guaranteed to throw `tracked tool digest drifted: release-line.json`.
-  // Entries are absolute, because `config.path` already is and `join` would
-  // concatenate rather than resolve it.
   for (const [file, sealedName] of [
     [join(ROOT, "scripts/release/config.mjs"), "config.mjs"],
     [join(ROOT, "scripts/release/publisher.mjs"), "release-publisher.mjs"],
-    [config.path, "release-line.json"],
   ]) {
     const digest = sha256File(file);
     assert(
       workflow.includes(`${JSON.stringify(sealedName)}: ${JSON.stringify(digest)}`),
       "WORKFLOW_DIGEST",
       `${sealedName} workflow digest is absent or stale`,
+    );
+  }
+  for (const line of APPROVED_RELEASE_LINES) {
+    const { sha256 } = loadReleaseLineForVersion(`${line}.0`);
+    assert(
+      workflow.includes(`${JSON.stringify(line)}: ${JSON.stringify(sha256)}`),
+      "WORKFLOW_DIGEST",
+      `release line ${line} workflow digest is absent or stale`,
     );
   }
   const browserStart = workflow.indexOf("\n  browser_e2e:");

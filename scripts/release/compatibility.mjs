@@ -33,6 +33,7 @@ import {
 } from "./archive.mjs";
 
 const CORE = "@full-self-browsing/concierge";
+const REALTIME = "@full-self-browsing/concierge-realtime";
 const AI_MATRIX = Object.freeze(["6.0.0", "6.0.253", "7.0.0", "7.0.64"]);
 const FRAMEWORK_MATRIX = Object.freeze([
   Object.freeze({
@@ -238,8 +239,7 @@ function runFrameworkCell(root, inputs, cell) {
       // certified against both framework generations.
       "@full-self-browsing/concierge-dom":
         archives["@full-self-browsing/concierge-dom"],
-      "@full-self-browsing/concierge-realtime":
-        archives["@full-self-browsing/concierge-realtime"],
+      [REALTIME]: archives[REALTIME],
       react: cell.react,
       "react-dom": cell.reactDom,
       svelte: cell.svelte,
@@ -270,10 +270,15 @@ function runFrameworkCell(root, inputs, cell) {
       `const realtimeOpenai = await import("@full-self-browsing/concierge-realtime/openai");\n` +
       `const realtimeWebrtc = await import("@full-self-browsing/concierge-realtime/webrtc");\n` +
       `const realtimeWebsocket = await import("@full-self-browsing/concierge-realtime/websocket");\n` +
+      `const playback = await import("${REALTIME}/elevenlabs/playback");\n` +
+      `const tts = await import("${REALTIME}/elevenlabs/tts");\n` +
+      `const agents = await import("${REALTIME}/elevenlabs/agents");\n` +
+      `const agentsServer = await import("${REALTIME}/elevenlabs/agents-server");\n` +
       `const anchors = dom.createAnchorRegistry({ id: "compatibility" });\n` +
       `const html = renderToString(createElement(reactClient.ConciergeProvider, { concierge: {} }, createElement("span", null, "ssr")));\n` +
       `if (CONTRACT_VERSION !== 4 || html !== "<span>ssr</span>" || typeof reactRoot !== "object" || typeof svelteRoot !== "object" || typeof svelteClient.provideConcierge !== "function") throw new Error("framework ESM SSR import drift");\n` +
       `if (dom.EXPECTED_CORE_CONTRACT_VERSION !== CONTRACT_VERSION || typeof anchors.ref !== "function" || typeof realtime.createRealtimeSession !== "function" || typeof realtime.createRealtimeDeliveryLedger !== "function" || typeof realtimeOpenai !== "object" || typeof realtimeWebrtc !== "object" || typeof realtimeWebsocket !== "object") throw new Error("dom or realtime ESM import drift");\n` +
+      `if (typeof playback.createElevenLabsSpeechOutput !== "function" || typeof tts.createElevenLabsTts !== "function" || typeof agents.createElevenLabsAgentsChannel !== "function" || typeof agents.createElevenLabsAgentsProvider !== "function" || typeof agents.verifyElevenLabsClientTools !== "function" || typeof agentsServer.createElevenLabsConversationToken !== "function") throw new Error("ElevenLabs ESM import drift");\n` +
       `process.stdout.write(JSON.stringify({ react: ${JSON.stringify(cell.react)}, svelte: ${JSON.stringify(cell.svelte)}, html }) + "\\n");\n`,
     "utf8",
   );
@@ -290,6 +295,10 @@ function runFrameworkCell(root, inputs, cell) {
       `import { createAnchorRegistry, isRendered, preferredScrollBehavior } from "@full-self-browsing/concierge-dom";\n` +
       `import type { RealtimeDeliveryLedger, RealtimeSessionHandle } from "@full-self-browsing/concierge-realtime";\n` +
       `import { createRealtimeDeliveryLedger, createRealtimeSession } from "@full-self-browsing/concierge-realtime";\n` +
+      `import { createElevenLabsSpeechOutput } from "${REALTIME}/elevenlabs/playback";\n` +
+      `import { createElevenLabsTts } from "${REALTIME}/elevenlabs/tts";\n` +
+      `import { createElevenLabsAgentsChannel, createElevenLabsAgentsProvider, verifyElevenLabsClientTools } from "${REALTIME}/elevenlabs/agents";\n` +
+      `import { createElevenLabsConversationToken } from "${REALTIME}/elevenlabs/agents-server";\n` +
       `import { createElement } from "react";\n` +
       `import { renderToString } from "react-dom/server";\n` +
       `declare const concierge: Concierge & ReactConcierge & SvelteConcierge;\n` +
@@ -306,7 +315,8 @@ function runFrameworkCell(root, inputs, cell) {
       `const behaviour: "auto" | "smooth" = preferredScrollBehavior();\n` +
       `const ledger: RealtimeDeliveryLedger = createRealtimeDeliveryLedger({ deliveryEvidence: "buffer-drain" });\n` +
       `if (false) { const revealed: Promise<RevealOutcome> = anchors.reveal("row"); const opened: Promise<RealtimeSessionHandle> = createRealtimeSession({} as never); const rendered: boolean = isRendered(report); void revealed; void opened; void rendered; ledger.revokeAll({}); }\n` +
-      `void reactGetter; void svelteGetter; void html; void resolution; void behaviour;\n`,
+      `void reactGetter; void svelteGetter; void html; void resolution; void behaviour;\n` +
+      `void createElevenLabsSpeechOutput; void createElevenLabsTts; void createElevenLabsAgentsChannel; void createElevenLabsAgentsProvider; void verifyElevenLabsClientTools; void createElevenLabsConversationToken;\n`,
     "utf8",
   );
   writeJson(join(directory, "tsconfig.json"), {
@@ -339,6 +349,66 @@ function runFrameworkCell(root, inputs, cell) {
   );
 }
 
+function runOpenAIRealtimeCell(root, inputs) {
+  const directory = join(root, "realtime-openai-only");
+  mkdirSync(directory);
+  const archives = localDependencies(inputs);
+  writeJson(join(directory, "package.json"), {
+    name: "concierge-openai-realtime-foreign-consumer",
+    private: true,
+    type: "module",
+    dependencies: { [CORE]: archives[CORE], [REALTIME]: archives[REALTIME] },
+    devDependencies: { typescript: FRAMEWORK_MATRIX[0].typescript },
+  });
+  writeFileSync(join(directory, "smoke.mjs"), `
+import { createRealtimeSession } from "${REALTIME}";
+import { createOpenAIRealtimeProvider } from "${REALTIME}/openai";
+const provider = createOpenAIRealtimeProvider({ sessionType: "realtime" });
+const event = provider.decode({ type: "response.created", response: { id: "reply" } });
+if (typeof createRealtimeSession !== "function" || event.kind !== "response.created") {
+  throw new Error("OpenAI-only Realtime consumer drift");
+}
+`, "utf8");
+  writeFileSync(join(directory, "consumer.ts"), `
+import { createRealtimeSession } from "${REALTIME}";
+import type { RealtimeProvider, RealtimeSessionHandle, RealtimeSessionOptions } from "${REALTIME}";
+import { createOpenAIRealtimeProvider } from "${REALTIME}/openai";
+const provider: RealtimeProvider = createOpenAIRealtimeProvider({ sessionType: "realtime" });
+const start: (options: RealtimeSessionOptions) => Promise<RealtimeSessionHandle> = createRealtimeSession;
+void provider;
+void start;
+`, "utf8");
+  writeJson(join(directory, "tsconfig.json"), {
+    compilerOptions: {
+      strict: true,
+      skipLibCheck: false,
+      noEmit: true,
+      target: "ES2022",
+      module: "NodeNext",
+      moduleResolution: "NodeNext",
+      lib: ["ES2022"],
+      types: [],
+    },
+    include: ["consumer.ts"],
+  });
+  install(directory, "OpenAI-only Realtime");
+  runTopologyProbe(directory, [CORE, REALTIME], inputs.version, "OpenAI-only Realtime");
+  run(process.execPath, ["smoke.mjs"], "OpenAI-only Realtime ESM smoke", directory);
+  run(
+    join(directory, "node_modules/.bin/tsc"),
+    ["--project", "tsconfig.json"],
+    "OpenAI-only Realtime DOM-free declaration smoke",
+    directory,
+  );
+  run(process.execPath, ["--conditions=browser", "--input-type=module", "--eval", `
+import { createElevenLabsTts } from "${REALTIME}/elevenlabs/tts";
+import { createElevenLabsConversationToken } from "${REALTIME}/elevenlabs/agents-server";
+import { throws } from "node:assert/strict";
+throws(createElevenLabsTts, /on the server/);
+throws(createElevenLabsConversationToken, /on the server/);
+`], "ElevenLabs server helpers under browser resolution", directory);
+}
+
 function copyExample(source, destination) {
   cpSync(source, destination, {
     recursive: true,
@@ -355,6 +425,8 @@ function nextExamplePackages() {
     CORE,
     "@full-self-browsing/concierge-react",
     "@full-self-browsing/concierge-svelte",
+    "@full-self-browsing/concierge-dom",
+    REALTIME,
   ];
 }
 
@@ -383,11 +455,6 @@ function configureNextExample(directory, inputs, cell, buildOnly) {
 function installNextExample(directory, inputs, cell, buildOnly) {
   configureNextExample(directory, inputs, cell, buildOnly);
   install(directory, `Next ${cell.label}`);
-  // **The probe names what this example installs, not the whole release set.**
-  // Passing every archive name asked it to resolve `concierge-dom` and
-  // `concierge-realtime` out of a consumer that was never given them, so it
-  // threw "Cannot find module" before reaching a single real assertion. Those
-  // two are certified by the framework cell, which does install them.
   runTopologyProbe(
     directory,
     nextExamplePackages(),
@@ -567,6 +634,7 @@ function certify(configuredDirectory) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "concierge-compat-"));
   try {
     for (const aiVersion of AI_MATRIX) runAdapterCell(root, inputs, aiVersion);
+    runOpenAIRealtimeCell(root, inputs);
     for (const cell of FRAMEWORK_MATRIX) runFrameworkCell(root, inputs, cell);
     for (const cell of NEXT_MATRIX) runNextCell(root, inputs, cell);
     process.stdout.write(

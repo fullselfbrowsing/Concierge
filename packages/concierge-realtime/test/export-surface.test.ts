@@ -60,15 +60,20 @@ const ROOT_TYPES = [
   "RealtimeDiagnostic",
   "RealtimeDiagnosticCode",
   "RealtimeForeignTool",
+  "RealtimeForeignToolCall",
   "RealtimePlaybackEvent",
   "RealtimePlaybackSource",
   "RealtimeProvider",
   "RealtimeRuntimeStatus",
+  "RealtimeResponseRequest",
   "RealtimeSessionHandle",
   "RealtimeSessionOptions",
   "RealtimeSignal",
+  "RealtimeSpeechOutput",
+  "RealtimeSpeechReply",
   "RealtimeStopIntentClassifier",
   "RealtimeTranscriptEvent",
+  "RealtimeToolResultEvent",
   "RealtimeTurnLedger",
   "RealtimeTurnLedgerConfig",
   "RealtimeWireEvent",
@@ -81,6 +86,10 @@ beforeAll(() => {
     "../dist/openai/index.d.ts",
     "../dist/webrtc/index.d.ts",
     "../dist/websocket/index.d.ts",
+    "../dist/elevenlabs/tts.d.ts",
+    "../dist/elevenlabs/playback.d.ts",
+    "../dist/elevenlabs/agents.d.ts",
+    "../dist/elevenlabs/agents-server.d.ts",
   ]) {
     if (!existsSync(fileURLToPath(new URL(relative, import.meta.url)))) {
       throw new Error(
@@ -91,13 +100,10 @@ beforeAll(() => {
 });
 
 describe("the published export surface of concierge-realtime", () => {
-  it("pins the vendor-neutral root at 29 names — 25 types and 4 values", () => {
+  it("pins the vendor-neutral root independently of provider entry points", () => {
     const surface = readSurface("../dist/index.d.ts");
-    expect(surface.names).toHaveLength(29);
-    expect(surface.types).toHaveLength(25);
-    expect(surface.values).toHaveLength(4);
-    for (const name of ROOT_VALUES) expect(surface.values).toContain(name);
-    for (const name of ROOT_TYPES) expect(surface.types).toContain(name);
+    expect([...surface.values].sort()).toEqual([...ROOT_VALUES].sort());
+    expect([...surface.types].sort()).toEqual([...ROOT_TYPES].sort());
   });
 
   it("pins ./openai at createOpenAIRealtimeProvider and OpenAIRealtimeProviderOptions", () => {
@@ -138,5 +144,22 @@ describe("the published export surface of concierge-realtime", () => {
       ]),
     );
     expect(surface.values).toContain("createWebSocketRealtimeChannel");
+  });
+
+  it("keeps synthesis, playback, and hosted Agents on separate subpaths", async () => {
+    const [tts, playback, agents, server] = await Promise.all([
+      import("../dist/elevenlabs/tts.js"),
+      import("../dist/elevenlabs/playback.js"),
+      import("../dist/elevenlabs/agents.js"),
+      import("../dist/elevenlabs/agents-server.js"),
+    ]);
+    expect(Object.keys(tts)).toEqual(["createElevenLabsTts"]);
+    expect(Object.keys(playback)).toEqual(["createElevenLabsSpeechOutput"]);
+    expect(Object.keys(agents).sort()).toEqual([
+      "createElevenLabsAgentsChannel",
+      "createElevenLabsAgentsProvider",
+      "verifyElevenLabsClientTools",
+    ]);
+    expect(Object.keys(server)).toEqual(["createElevenLabsConversationToken"]);
   });
 });
