@@ -36,11 +36,11 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 - ElevenLabs documents server-configured tool definitions and client handlers with optional result waiting. Its documented client events expose contextual updates without a tool-schema update. Plan for configured tool schemas and live local admission while verifying the chosen SDK and transport. [Client tools](https://elevenlabs.io/docs/eleven-agents/customization/tools/client-tools) · [Client-to-server events](https://elevenlabs.io/docs/eleven-agents/customization/events/client-to-server-events)
 - Verify which events the chosen hosted connection exposes and whether they correlate with actual browser playback. Use the on-screen checkout path whenever the transport lacks the required delivery evidence. [JavaScript SDK](https://elevenlabs.io/docs/eleven-agents/libraries/java-script) · [Client events](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events#agent_response_complete)
 
-- [ ] **Phase 11: OpenAI Session Reliability**
-- [ ] **Phase 12: Mixed Page and Host Tool Execution**
-- [ ] **Phase 13: Reply and Playback Coordination**
-- [ ] **Phase 14: ElevenLabs Text-to-Speech**
-- [ ] **Phase 15: Hosted ElevenLabs Agents**
+- [x] **Phase 11: OpenAI Session Reliability** (completed 2026-12-11)
+- [x] **Phase 12: Mixed Page and Host Tool Execution** (completed 2026-12-11)
+- [x] **Phase 13: Reply and Playback Coordination** (completed 2026-12-11)
+- [x] **Phase 14: ElevenLabs Text-to-Speech** (completed 2026-12-11)
+- [x] **Phase 15: Hosted ElevenLabs Agents** (completed 2026-12-11)
 - [ ] **Phase 16: Voyza Migration and Candidate Verification**
 - [ ] **Phase 17: Protected Release and Registry Upgrade**
 
@@ -58,9 +58,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Late cancel and overlapping response errors settle the affected work and the next turn proceeds. Session expiration releases the mic.
 3. Navigation during a response, rejected updates, missing initial acknowledgement, and teardown with retry never send an unacknowledged or stale control to a handler.
 
-**Plans:** 1
+**Plans:** 1/1 plans complete
 
-- [ ] 11-01: OpenAI Session Reliability
+- [x] 11-01: OpenAI Session Reliability
 
 #### Phase 12: Mixed Page and Host Tool Execution
 
@@ -76,9 +76,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. The host executor receives scoped call identity and cancellation. Duplicate deliveries, a collision, a terminal action, and an interrupted host call each have a defined, tested outcome with no duplicate or later effect.
 3. A caller using `foreignTools` for publication alone sees its existing behavior.
 
-**Plans:** 1
+**Plans:** 1/1 plans complete
 
-- [ ] 12-01: Mixed Page and Host Tool Execution
+- [x] 12-01: Mixed Page and Host Tool Execution
 
 #### Phase 13: Reply and Playback Coordination
 
@@ -94,9 +94,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Captions, errors, and playback events use the shared lifecycle. Evidence for completing a delivery maps to the actual player, turn, and originating calls.
 3. New turns, interrupted playback, send failure, and disconnect revoke pending delivery and suppress stale audio. Eligible app-authored continuation runs once after successful playback and is cancelled on interruption.
 
-**Plans:** 1
+**Plans:** 1/1 plans complete
 
-- [ ] 13-01: Reply and Playback Coordination
+- [x] 13-01: Reply and Playback Coordination
 
 #### Phase 14: ElevenLabs Text-to-Speech
 
@@ -112,9 +112,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 2. Mid-audio interruption aborts synthesis and playback. The old turn cannot continue or acknowledge deferred review. The local playback end is the correlated completion signal.
 3. A public neutral-domain example shows setup, page and host tools, interruption, and delivery semantics.
 
-**Plans:** 1
+**Plans:** 1/1 plans complete
 
-- [ ] 14-01: ElevenLabs Text-to-Speech
+- [x] 14-01: ElevenLabs Text-to-Speech
 
 #### Phase 15: Hosted ElevenLabs Agents
 
@@ -131,9 +131,9 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 3. Interruption, failure, and reconnect pass ownership tests for mic and audio. The adapter uses its verified delivery capabilities, with on-screen review and confirmation when checkout needs stronger evidence.
 4. A public neutral-domain example documents private setup, tool registration, supported events, interruption, and observed delivery and retry behavior.
 
-**Plans:** 1
+**Plans:** 1/1 plans complete
 
-- [ ] 15-01: Hosted ElevenLabs Agents
+- [x] 15-01: Hosted ElevenLabs Agents
 
 #### Phase 16: Voyza Migration and Candidate Verification
 
@@ -187,10 +187,10 @@ The [v0.1 archive](milestones/v0.1-ROADMAP.md) preserves the original roadmap, r
 | 8. Consent kernel | v0.1 | 8/8 | Complete | 2026-08-10 |
 | 9. React and Svelte adapters | v0.1 | 13/13 | Complete | 2026-08-12 |
 | 10. Release certification and evidence closure | v0.1 | 7/7 | Complete | 2026-08-12 |
-| 11. OpenAI Session Reliability | v0.5 | 0/1 | Not started | — |
-| 12. Mixed Page and Host Tool Execution | v0.5 | 0/1 | Not started | — |
-| 13. Reply and Playback Coordination | v0.5 | 0/1 | Not started | — |
-| 14. ElevenLabs Text-to-Speech | v0.5 | 0/1 | Not started | — |
-| 15. Hosted ElevenLabs Agents | v0.5 | 0/1 | Not started | — |
+| 11. OpenAI Session Reliability | v0.5 | 1/1 | Complete    | 2026-12-11 |
+| 12. Mixed Page and Host Tool Execution | v0.5 | 1/1 | Complete    | 2026-12-11 |
+| 13. Reply and Playback Coordination | v0.5 | 1/1 | Complete    | 2026-12-11 |
+| 14. ElevenLabs Text-to-Speech | v0.5 | 1/1 | Complete    | 2026-12-11 |
+| 15. Hosted ElevenLabs Agents | v0.5 | 1/1 | Complete    | 2026-12-11 |
 | 16. Voyza Migration and Candidate Verification | v0.5 | 0/1 | Not started | — |
 | 17. Protected Release and Registry Upgrade | v0.5 | 0/1 | Not started | — |

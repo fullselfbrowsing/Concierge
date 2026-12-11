@@ -4,14 +4,14 @@ milestone: v0.5
 milestone_name: Shared Realtime Voice Runtime
 status: executing
 stopped_at: Milestone v0.5 roadmap defined
-last_updated: "2026-12-11T09:28:33.881Z"
-last_activity: 2026-12-11 -- Phase 11 execution started
+last_updated: "2026-12-11T09:50:17.759Z"
+last_activity: 2026-12-11 -- Phase 16 execution started
 progress:
   total_phases: 7
-  completed_phases: 0
+  completed_phases: 5
   total_plans: 7
-  completed_plans: 0
-  percent: 0
+  completed_plans: 5
+  percent: 71
 ---
 
 # Project State
@@ -21,14 +21,14 @@ progress:
 See [PROJECT.md](PROJECT.md) for milestone scope and durable decisions.
 
 **Core value:** An agent can take a consequential action in a real app only when a human-origin confirmation is bound to that exact payload.
-**Current focus:** Phase 11 — OpenAI Session Reliability
+**Current focus:** Phase 16 — Voyza Migration and Candidate Verification
 
 ## Current Position
 
-Phase: 11 (OpenAI Session Reliability) — EXECUTING
+Phase: 16 (Voyza Migration and Candidate Verification) — EXECUTING
 Plan: 1 of 1
-Status: Executing Phase 11
-Last activity: 2026-12-11 -- Phase 11 execution started
+Status: Executing Phase 16
+Last activity: 2026-12-11 -- Phase 16 execution started
 Total Phases: 7
 
 ## v0.1 Milestone Metrics
