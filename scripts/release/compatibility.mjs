@@ -70,6 +70,21 @@ const NEXT_MATRIX = Object.freeze([
     openrouter: "3.0.0",
   }),
 ]);
+// Real bundler condition sets. browser is deliberately included: a probe without it resolves the real helper even when browser is ordered first.
+const EDGE_RUNTIME_CONDITIONS = Object.freeze([
+  Object.freeze({
+    label: "Cloudflare Workers (Wrangler)",
+    conditions: Object.freeze(["workerd", "worker", "browser"]),
+  }),
+  Object.freeze({
+    label: "SvelteKit Cloudflare adapter",
+    conditions: Object.freeze(["worker", "browser"]),
+  }),
+  Object.freeze({
+    label: "Next.js edge runtime",
+    conditions: Object.freeze(["edge-light", "worker", "browser"]),
+  }),
+]);
 const SHA256 = /^[0-9a-f]{64}$/u;
 
 function cleanEnvironment() {
@@ -408,6 +423,24 @@ import { throws } from "node:assert/strict";
 throws(createElevenLabsTts, /on the server/);
 throws(createElevenLabsConversationToken, /on the server/);
 `], "ElevenLabs server helpers under browser resolution", directory);
+  for (const row of EDGE_RUNTIME_CONDITIONS) {
+    run(process.execPath, [
+      ...row.conditions.map((condition) => `--conditions=${condition}`),
+      "--input-type=module",
+      "--eval",
+      `
+import { createElevenLabsTts } from "${REALTIME}/elevenlabs/tts";
+import { createElevenLabsConversationToken } from "${REALTIME}/elevenlabs/agents-server";
+import { throws } from "node:assert/strict";
+throws(() => createElevenLabsTts({ apiKey: "", voiceId: "", modelId: "" }), {
+  message: "ElevenLabs synthesis requires an API key, voice ID, and model ID.",
+});
+throws(() => createElevenLabsConversationToken({ agentId: "", apiKey: "" }), {
+  message: "Configure an ElevenLabs agent and server API key.",
+});
+`,
+    ], `ElevenLabs server helpers under ${row.label} resolution`, directory);
+  }
 }
 
 function copyExample(source, destination) {
@@ -668,6 +701,16 @@ function selfTest() {
       NEXT_MATRIX.map((entry) => entry.ai[0]).join("") === "67",
     "SELF_TEST",
     "release compatibility matrix drifted",
+  );
+  assert(
+    EDGE_RUNTIME_CONDITIONS.length === 3 &&
+      EDGE_RUNTIME_CONDITIONS.every(
+        (row) => row.conditions.includes("browser") && row.conditions.at(-1) === "browser",
+      ) &&
+      EDGE_RUNTIME_CONDITIONS.map((row) => row.conditions[0]).join(",") ===
+        "workerd,worker,edge-light",
+    "SELF_TEST",
+    "edge-runtime resolution matrix drifted",
   );
   process.stdout.write("release compatibility self-test passed\n");
 }
