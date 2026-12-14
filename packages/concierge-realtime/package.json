@@ -43,6 +43,9 @@
     },
     "./elevenlabs/tts": {
       "types": "./dist/elevenlabs/tts.d.ts",
+      "workerd": "./dist/elevenlabs/tts.js",
+      "worker": "./dist/elevenlabs/tts.js",
+      "edge-light": "./dist/elevenlabs/tts.js",
       "browser": "./dist/elevenlabs/server-unavailable.js",
       "default": "./dist/elevenlabs/tts.js"
     },
@@ -56,6 +59,9 @@
     },
     "./elevenlabs/agents-server": {
       "types": "./dist/elevenlabs/agents-server.d.ts",
+      "workerd": "./dist/elevenlabs/agents-server.js",
+      "worker": "./dist/elevenlabs/agents-server.js",
+      "edge-light": "./dist/elevenlabs/agents-server.js",
       "browser": "./dist/elevenlabs/server-unavailable.js",
       "default": "./dist/elevenlabs/agents-server.js"
     },
