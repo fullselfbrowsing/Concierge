@@ -186,11 +186,13 @@ describe("Silent selection and correlated playback", () => {
     });
     response(fake, "first", ["lookup"], "hidden selection one");
     await vi.waitFor(() => expect(fake.sent.filter((event) => event.type === "response.create")).toHaveLength(1));
-    response(fake, "second", ["lookup"], "hidden selection two");
+    fake.emit({ kind: "response.created", responseId: "second", requestId: fake.sent.at(-1)?.event_id });
+    complete(fake, "second", ["lookup"], "hidden selection two");
     await vi.waitFor(() => expect(fake.sent.filter((event) => event.type === "response.create")).toHaveLength(2));
     expect(handle.requestContinuationAfterPlayback("Continue the approved walkthrough.")).toBe(true);
     expect(handle.requestContinuationAfterPlayback("Send duplicate")).toBe(false);
-    response(fake, "selected", [], "model draft");
+    fake.emit({ kind: "response.created", responseId: "selected", requestId: fake.sent.at(-1)?.event_id });
+    complete(fake, "selected", [], "model draft");
     const request = fake.sent.findLast((event) => event.type === "response.create");
     expect(JSON.stringify(request)).toContain("Use the app-authored reply.");
     expect(reports).toEqual([]);
@@ -452,5 +454,125 @@ it("plays the next turn after retained external speech finishes", async () => {
   first.resolve();
   await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
   expect(speak.mock.calls[1]?.[0].text).toBe("Second reply");
+  await handle.stop();
+});
+
+it("stops the remaining page calls when navigation precedes acknowledgement", async () => {
+  const pending = Promise.withResolvers<{ ok: true; message: string }>();
+  const first = vi.fn(() => pending.promise);
+  const second = vi.fn(() => ({ ok: true, message: "Second action ran." }));
+  const { fake, handle } = await open({
+    concierge: createConcierge({ stages: [{
+      id: "page", match: (ctx) => ctx.page === "active",
+      actions: [{ ...action("first", second), handler: first }, action("second", second)],
+    }] }),
+  });
+  fake.setAutoAck(false);
+  response(fake, "batch", ["first", "second"]);
+  await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+  handle.session.setContext({ page: "away" });
+  pending.resolve({ ok: true, message: "First action finished." });
+  await vi.waitFor(() => expect(fake.sent.some((e) => e.type === "response.create")).toBe(true));
+  expect(second).not.toHaveBeenCalled();
+  await handle.stop();
+});
+
+it.each(["completed", "interrupted"] as const)("waits for %s presentation of synthesized stale failures", async (outcome) => {
+  const presentation = Promise.withResolvers<{ outcome: "completed" | "interrupted" }>();
+  const present = vi.fn(() => presentation.promise);
+  const { fake, handle } = await open({ presentOutcome: present });
+  fake.setAutoAck(false);
+  fake.emit({ kind: "response.created", responseId: "stale" });
+  handle.session.setContext({ page: "away" });
+  complete(fake, "stale", ["lookup"]);
+  await vi.waitFor(() => expect(present).toHaveBeenCalledExactlyOnceWith({
+    failures: [{ callId: "stale-0", reason: "catalog_stale", message: expect.any(String) }],
+  }));
+  expect(fake.sent.some((e) => e.call_id === "stale-0")).toBe(false);
+  presentation.resolve({ outcome });
+  await vi.waitFor(() => expect(handle.status()).toBe("listening"));
+  expect(fake.sent.some((e) => e.call_id === "stale-0")).toBe(outcome === "completed");
+  expect(fake.sent.some((e) => e.type === "response.create")).toBe(outcome === "completed");
+  await handle.stop();
+});
+
+it("revokes delivery for a rejected follow-up while an unrelated reply plays", async () => {
+  const report = vi.fn();
+  const playback = Promise.withResolvers<void>();
+  const speak = vi.fn(() => playback.promise);
+  const { fake, handle } = await open({
+    provider: fakeProvider({
+      correlatesResponseRequests: true,
+      encodeFollowUp: (_request, id) => ({ type: "response.create", event_id: id }),
+      extractReply: (raw) => ({ text: (raw as { text: string }).text, discardEvents: [] }),
+    }),
+    speechOutput: { speak },
+    concierge: createConcierge({ stages: [{ id: "page", match: () => true, actions: [{
+      ...action("review", () => ({ ok: true, message: "Review." })),
+      handler: ({ meta }) => {
+        meta.deferUntilDelivered?.(report);
+        return { ok: true, message: "Review." };
+      },
+    }] }] }),
+  });
+  response(fake, "review", ["review"]);
+  await vi.waitFor(() => expect(fake.sent.at(-1)?.type).toBe("response.create"));
+  const requestId = fake.sent.at(-1)?.event_id;
+  response(fake, "unrelated", [], "Welcome.");
+  await vi.waitFor(() => expect(speak).toHaveBeenCalledOnce());
+  fake.emit({ kind: "error", recoverable: true, message: "Already active.", requestId });
+  expect(report).toHaveBeenCalledExactlyOnceWith({ responseId: "review", outcome: "interrupted" });
+  playback.resolve();
+  await vi.waitFor(() => expect(handle.status()).toBe("listening"));
+  expect(report).toHaveBeenCalledOnce();
+  await handle.stop();
+});
+
+it("interrupts host audio queued before the first playback event", async () => {
+  const interrupt = vi.fn();
+  const { fake, handle } = await open({
+    provider: fakeProvider({ playback: "host-signalled" }),
+    playbackSource: { deliveryEvidence: "buffer-drain", onPlayback: () => () => {}, interrupt },
+  });
+  fake.emit({ kind: "response.created", responseId: "buffered" });
+  fake.emit({ kind: "response.transcript", responseId: "buffered", text: "Buffered reply" });
+  complete(fake, "buffered", []);
+  handle.interrupt();
+  expect(interrupt).toHaveBeenCalledExactlyOnceWith("buffered");
+  await handle.stop();
+});
+
+it.each(["drained", "cleared"])("resumes native speech after retained audio is %s", async (kind) => {
+  const provider = fakeProvider({
+    encodeSpeech: (text, requestId) => ({ type: "speak", text, requestId }),
+    extractReply: (raw) => ({ text: (raw as { text: string }).text, discardEvents: [] }),
+  });
+  const { fake, handle } = await open({ provider, bargeIn: { stopRendition: false } });
+  response(fake, "first", [], "First");
+  fake.emit({ kind: "response.created", responseId: "audio", requestId: fake.sent.at(-1)?.requestId });
+  fake.emit({ kind: "playback", event: { kind: "started", responseId: "audio" } });
+  fake.emit({ kind: "turn.started", turnId: "second" });
+  response(fake, "second", [], "Second");
+  expect(fake.sent.filter((e) => e.type === "speak")).toHaveLength(1);
+  fake.emit({ kind: "playback", event: { kind, responseId: "audio" } });
+  expect(fake.sent.filter((e) => e.type === "speak").map((e) => e.text)).toEqual(["First", "Second"]);
+  await handle.stop();
+});
+
+it("waits for the speech sink's start notification and withholds it on synthesis failure", async () => {
+  const synthesis = Promise.withResolvers<void>();
+  const speak = vi.fn(() => synthesis.promise);
+  const onPlayback = vi.fn();
+  const { fake, handle } = await open({
+    provider: fakeProvider({ extractReply: () => ({ text: "Reply", discardEvents: [] }) }),
+    speechOutput: { speak }, onPlayback,
+  });
+  response(fake, "synthesizing", []);
+  await vi.waitFor(() => expect(speak).toHaveBeenCalledOnce());
+  expect(handle.status()).toBe("responding");
+  expect(onPlayback).not.toHaveBeenCalled();
+  synthesis.reject(new Error("Synthesis failed."));
+  await vi.waitFor(() => expect(handle.status()).toBe("listening"));
+  expect(onPlayback).toHaveBeenCalledExactlyOnceWith({ kind: "cleared", responseId: "synthesizing" });
   await handle.stop();
 });

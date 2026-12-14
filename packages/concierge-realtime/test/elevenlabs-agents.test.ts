@@ -35,7 +35,7 @@ function fixture(conversationId = "conv_fixture") {
     close,
     setVolume,
     emit: (event: unknown) => message?.(event),
-    disconnect: () => disconnect?.({ reason: "error" }),
+    disconnect: (reason = "error") => disconnect?.({ reason }),
     mode: (value: "speaking" | "listening") => mode?.(value),
   };
 }
@@ -395,4 +395,47 @@ it("publishes reliable SDK data once and closes on a failed tool result", async 
   publication.reject(new Error("publish failed"));
   await vi.waitFor(() => expect(channel.state).toBe("closed"));
   expect(live.close).toHaveBeenCalledOnce();
+});
+
+it("keeps corrected private replies hidden after an interruption and closes on an agent goodbye", async () => {
+  resetContract();
+  const live = fixture();
+  const onTranscript = vi.fn();
+  const onDiagnostic = vi.fn();
+  const handle = await createRealtimeSession({
+    concierge: createConcierge({ stages: [{ id: "page", match: () => true, actions: [] }] }),
+    provider: createElevenLabsAgentsProvider(),
+    channel: createElevenLabsAgentsChannel({ connect: async () => live.connection, getConversationToken: async () => "token" }),
+    initialContext: {}, sessionId: "app", turnSource: "detected", presentOutcome,
+    foreignTools: () => [{ name: "lookup" }], executeForeignTool: () => ({ ok: true }),
+    transcriptPolicy: () => "private", onTranscript, onDiagnostic,
+  });
+  await vi.waitFor(() => expect(live.onMessage).toHaveBeenCalledOnce());
+  live.emit(transcript(1, "Lookup"));
+  live.emit(tool("call", "lookup", 2));
+  await vi.waitFor(() => expect(live.sendMessage).toHaveBeenCalledOnce());
+  live.emit(reply(3, "Private original"));
+  live.emit({ type: "interruption", interruption_event: { event_id: 4 } });
+  live.emit({ type: "agent_response_correction", agent_response_correction_event: {
+    event_id: 4, response_id: "response-3", corrected_agent_response: "Private correction",
+  } });
+  expect(onTranscript.mock.calls.filter(([e]) => e.role === "agent")).toEqual([]);
+  live.emit(transcript(5, "Goodbye"));
+  live.emit(reply(6, "Goodbye"));
+  expect(onTranscript).toHaveBeenCalledWith(expect.objectContaining({ role: "agent", text: "Goodbye" }));
+  live.disconnect("agent");
+  await vi.waitFor(() => expect(handle.status()).toBe("closed"));
+  expect(onDiagnostic).not.toHaveBeenCalledWith(expect.objectContaining({ code: "channel_fault" }));
+  expect(live.close).toHaveBeenCalledOnce();
+});
+
+it.each(["const", "enum"])("compares literal keys and nested arrays inside %s", (keyword) => {
+  const schema = (title: string) => {
+    const literal = { title, description: "literal", required: ["b", "a"] };
+    return { type: "object", properties: { value: { [keyword]: keyword === "enum" ? [literal] : literal } } };
+  };
+  const expected = [{ name: "lookup", parameters: schema("A") }];
+  const configured = (title: string) => [{ type: "client", name: "lookup", expects_response: true, parameters: schema(title) }];
+  expect(verifyElevenLabsClientTools(expected, configured("A"))).toEqual([]);
+  expect(verifyElevenLabsClientTools(expected, configured("B"))).toEqual([{ toolName: "lookup", reason: "parameters" }]);
 });

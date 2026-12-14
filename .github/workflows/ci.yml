@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   quality:
+    outputs:
+      candidateVersion: ${{ steps.version.outputs.candidateVersion }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -28,7 +30,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Validate v0.4 source and release policy
+      - name: Validate source and release policy
         run: |
           node scripts/release/check.mjs source
           node scripts/release/version.mjs self-test
@@ -42,6 +44,12 @@ jobs:
       - run: pnpm check:telemetry-payload
       - run: pnpm test
 
+      - name: Prepare the versioned candidate
+        id: version
+        run: |
+          node scripts/release/version.mjs apply
+          node -p '"candidateVersion=" + require("./packages/concierge/package.json").version' >> "$GITHUB_OUTPUT"
+
       - name: Certify exact archives with dependency, Publint, and ATTW gates
         run: |
           test ! -e "${{ runner.temp }}/release-archives"
@@ -50,7 +58,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: v0.4-archives-${{ github.sha }}
+          name: candidate-archives-${{ github.sha }}
           path: ${{ runner.temp }}/release-archives
           if-no-files-found: error
 
@@ -65,7 +73,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: v0.4-archives-${{ github.sha }}
+          name: candidate-archives-${{ github.sha }}
           path: archives
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -126,10 +134,13 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: v0.4-archives-${{ github.sha }}
+          name: candidate-archives-${{ github.sha }}
           path: archives
 
-      - run: node scripts/release/compatibility.mjs "$(realpath archives)"
+      - name: Verify the candidate archives
+        env:
+          CANDIDATE_VERSION: ${{ needs.quality.outputs.candidateVersion }}
+        run: node scripts/release/compatibility.mjs certify-candidate "$(realpath archives)" "$CANDIDATE_VERSION"
 
   chromium-e2e:
     needs: quality

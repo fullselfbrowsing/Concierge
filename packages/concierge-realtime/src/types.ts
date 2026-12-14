@@ -41,8 +41,11 @@ export interface RealtimeSpeechReply {
 }
 
 export interface RealtimeSpeechOutput {
-  /** Resolves when this rendition has drained through the local player. */
-  speak(reply: RealtimeSpeechReply, signal: AbortSignalLike): Promise<void>;
+  /**
+   * Call onStarted when playback begins. Resolve after the local player drains.
+   * A sink that only reports completion can omit the start notification.
+   */
+  speak(reply: RealtimeSpeechReply, signal: AbortSignalLike, onStarted?: () => void): Promise<void>;
 }
 
 export interface RealtimeResponseRequest {
@@ -111,6 +114,7 @@ export interface RealtimePlaybackSource {
 export type RealtimeSignal =
   | Readonly<{ kind: "ignored" }>
   | Readonly<{ kind: "session.ready" }>
+  | Readonly<{ kind: "session.ended" }>
   | Readonly<{ kind: "session.configured"; correlationId: string | null }>
   | Readonly<{
       kind: "session.rejected";
@@ -127,7 +131,7 @@ export type RealtimeSignal =
   | Readonly<{ kind: "turn.transcribed"; turnId: string; text: string }>
   | Readonly<{ kind: "turn.transcription_failed"; turnId: string }>
   | Readonly<{ kind: "response.created"; responseId: string; requestId?: string }>
-  | Readonly<{ kind: "response.transcript"; responseId: string; text: string; final?: boolean }>
+  | Readonly<{ kind: "response.transcript"; responseId: string; text: string; final?: boolean; correction?: boolean }>
   /**
    * Generation finished. `raw` is handed verbatim to `extractBatch`; the
    * runtime never parses provider payloads itself.

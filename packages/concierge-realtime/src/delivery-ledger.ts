@@ -66,6 +66,7 @@ function snapshotAttestation(
 
 export interface RealtimeDeliveryLedgerInternal extends RealtimeDeliveryLedger {
   rememberOriginTurn(originResponseId: string, userTurnId: string): void;
+  revokeOrigins(originResponseIds: readonly string[]): void;
 }
 
 /**
@@ -272,6 +273,14 @@ export function createRealtimeDeliveryLedger(
         } else {
           completeGroup(group);
         }
+      }
+    },
+    revokeOrigins(originResponseIds): void {
+      for (const origin of originResponseIds) {
+        const group = findOpenGroup(origin);
+        if (group === undefined) continue;
+        diagnose("delivery_revoked", origin);
+        settle(group, "interrupted");
       }
     },
     revokeAll(

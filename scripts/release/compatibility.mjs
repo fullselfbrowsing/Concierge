@@ -23,6 +23,7 @@ import {
   integrityFile,
   isReleaseLineVersion,
   loadReleaseLine,
+  loadReleaseLineForVersion,
   sha256,
   sha256File,
   stableJson,
@@ -628,9 +629,12 @@ function validateSealedArchiveSet(configuredDirectory) {
   }
 }
 
-function certify(configuredDirectory) {
-  const config = loadReleaseLine();
+function certify(configuredDirectory, candidateVersion) {
+  const config = candidateVersion === undefined ? loadReleaseLine() : loadReleaseLineForVersion(candidateVersion);
   const inputs = validateArchiveDirectory(config, resolve(configuredDirectory));
+  if (candidateVersion !== undefined) {
+    assert(inputs.version === candidateVersion, "ARCHIVE_VERSION", "archives must match the version prepared by CI");
+  }
   const root = mkdtempSync(join(realpathSync(tmpdir()), "concierge-compat-"));
   try {
     for (const aiVersion of AI_MATRIX) runAdapterCell(root, inputs, aiVersion);
@@ -670,7 +674,9 @@ function selfTest() {
 
 const command = process.argv[2];
 if (command === "self-test" && process.argv.length === 3) selfTest();
-else if (command === "prepare-example" && process.argv.length === 5) {
+else if (command === "certify-candidate" && process.argv.length === 5) {
+  certify(process.argv[3], process.argv[4]);
+} else if (command === "prepare-example" && process.argv.length === 5) {
   const config = loadReleaseLine();
   prepareExample(validateArchiveDirectory(config, resolve(process.argv[3])), process.argv[4]);
 } else if (command === "prepare-sealed-example" && process.argv.length === 5) {
@@ -678,7 +684,7 @@ else if (command === "prepare-example" && process.argv.length === 5) {
 } else if (command !== undefined && process.argv.length === 3) certify(command);
 else {
   throw new Error(
-    "usage: node scripts/release/compatibility.mjs <archive-directory>|self-test|" +
+    "usage: node scripts/release/compatibility.mjs <archive-directory>|certify-candidate <archive-directory> <version>|self-test|" +
       "prepare-example <archive-directory> <new-output>|" +
       "prepare-sealed-example <sealed-directory> <new-output>",
   );

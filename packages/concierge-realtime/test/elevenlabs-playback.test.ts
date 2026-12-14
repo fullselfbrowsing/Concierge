@@ -44,12 +44,17 @@ describe("ElevenLabs browser playback", () => {
     const revokeUrl = vi.spyOn(URL, "revokeObjectURL");
     const output = createElevenLabsSpeechOutput({ synthesize });
     const delivered = vi.fn();
-    const playback = output.speak(reply, new AbortController().signal).then(delivered);
+    const started = vi.fn();
+    const playback = output.speak(reply, new AbortController().signal, started).then(delivered);
     await vi.waitFor(() => expect(ControlledAudio.players).toHaveLength(1));
     const [player] = ControlledAudio.players;
     const url = player.src;
     expect(synthesize).toHaveBeenCalledExactlyOnceWith(reply, expect.any(AbortSignal));
     expect(player.play).toHaveBeenCalledOnce();
+    expect(started).not.toHaveBeenCalled();
+    player.dispatchEvent(new Event("playing"));
+    player.dispatchEvent(new Event("playing"));
+    expect(started).toHaveBeenCalledOnce();
 
     player.dispatchEvent(new Event("ended"));
     await Promise.resolve();

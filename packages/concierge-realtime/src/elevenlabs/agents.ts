@@ -330,7 +330,13 @@ export function createElevenLabsAgentsChannel(options: ElevenLabsAgentsChannelOp
         conversationId = validIdentifier(live.conversationId) ? live.conversationId : null;
         live.onDisconnect((details) => {
           if (connection !== live) return;
-          const code = field(details, "reason") === "error" ? "dropped" : "closed-by-peer";
+          const reason = field(details, "reason");
+          if (reason === "agent" || reason === "user") {
+            emit({ type: "concierge.ended" });
+            if (connection === live) release();
+            return;
+          }
+          const code = reason === "error" ? "dropped" : "closed-by-peer";
           release({ code, message: "The ElevenLabs conversation disconnected." });
         });
         // The SDK buffers outgoing notifications until a listener is installed.
@@ -421,6 +427,8 @@ export function createElevenLabsAgentsProvider(): RealtimeProvider {
     },
     decode(event: unknown): RealtimeSignal {
       switch (field(event, "type")) {
+        case "concierge.ended":
+          return { kind: "session.ended" };
         case "conversation_initiation_metadata":
           return { kind: "session.ready" };
         case "client_tool_call": {
@@ -448,6 +456,7 @@ export function createElevenLabsAgentsProvider(): RealtimeProvider {
             responseId: validIdentifier(responseId) ? responseId : String(id),
             text,
             final: true,
+            ...(correction ? { correction: true } : {}),
           };
         }
         case "interruption":
@@ -512,17 +521,31 @@ export interface ElevenLabsClientToolMismatch {
   readonly reason: "missing" | "unexpected" | "duplicate" | "parameters" | "expects_response";
 }
 
-function canonicalSchema(value: unknown, key?: string): string {
+const schemaMaps = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"]);
+const schemaValues = new Set([
+  "items", "prefixItems", "contains", "additionalItems", "additionalProperties", "propertyNames",
+  "unevaluatedItems", "unevaluatedProperties", "allOf", "anyOf", "oneOf", "not", "if", "then", "else",
+  "contentSchema",
+]);
+const annotations = new Set(["$schema", "$id", "title", "description"]);
+
+function canonicalSchema(value: unknown, position: "schema" | "map" | "literal" = "schema", unordered = false): string {
   if (Array.isArray(value)) {
-    const entries = value.map((item) => canonicalSchema(item));
-    if (key === "required" || key === "enum") entries.sort();
+    const entries = value.map((item) => canonicalSchema(item, position));
+    if (unordered) entries.sort();
     return `[${entries.join(",")}]`;
   }
   const record = asRecord(value);
   if (record === null) return JSON.stringify(value);
-  const entries = Object.keys(record).sort()
-    .filter((name) => key === "properties" || !["$schema", "$id", "title", "description"].includes(name))
-    .map((name) => `${JSON.stringify(name)}:${canonicalSchema(ownData(record, name), name)}`);
+  const entries: string[] = [];
+  for (const name of Object.keys(record).sort()) {
+    if (position === "schema" && annotations.has(name)) continue;
+    let child: "schema" | "map" | "literal" = "literal";
+    if (position === "map" || (position === "schema" && schemaValues.has(name))) child = "schema";
+    else if (position === "schema" && schemaMaps.has(name)) child = "map";
+    const sortArray = position === "schema" && (name === "required" || name === "enum");
+    entries.push(`${JSON.stringify(name)}:${canonicalSchema(ownData(record, name), child, sortArray)}`);
+  }
   return `{${entries.join(",")}}`;
 }
 

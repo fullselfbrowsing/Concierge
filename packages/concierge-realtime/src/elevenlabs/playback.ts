@@ -6,7 +6,7 @@ export interface ElevenLabsSpeechOutputOptions {
   readonly synthesize: (reply: RealtimeSpeechReply, signal: AbortSignal) => Promise<Blob>;
 }
 
-async function playAudio(blob: Blob, signal: AbortSignal): Promise<void> {
+async function playAudio(blob: Blob, signal: AbortSignal, onStarted?: () => void): Promise<void> {
   if (blob.size === 0) throw new Error("The speech response was empty.");
 
   const player = new Audio();
@@ -24,10 +24,12 @@ async function playAudio(blob: Blob, signal: AbortSignal): Promise<void> {
         player.pause();
         reject(signal.reason);
       };
+      if (onStarted) player.addEventListener("playing", onStarted, { once: true });
       player.addEventListener("ended", onEnded);
       player.addEventListener("error", onError);
       signal.addEventListener("abort", onAbort, { once: true });
       unsubscribe = () => {
+        if (onStarted) player.removeEventListener("playing", onStarted);
         player.removeEventListener("ended", onEnded);
         player.removeEventListener("error", onError);
         signal.removeEventListener("abort", onAbort);
@@ -57,7 +59,7 @@ export function createElevenLabsSpeechOutput(
   let active: AbortController | undefined;
 
   return {
-    async speak(reply: RealtimeSpeechReply, signal: AbortSignalLike): Promise<void> {
+    async speak(reply: RealtimeSpeechReply, signal: AbortSignalLike, onStarted?: () => void): Promise<void> {
       if (signal.aborted) throw new DOMException("Speech was interrupted.", "AbortError");
 
       active?.abort();
@@ -81,7 +83,7 @@ export function createElevenLabsSpeechOutput(
         });
         const blob = await Promise.race([synthesis, interrupted]);
         controller.signal.throwIfAborted();
-        await playAudio(blob, controller.signal);
+        await playAudio(blob, controller.signal, onStarted);
       } finally {
         unsubscribeAbort?.();
         signal.removeEventListener("abort", relayAbort);

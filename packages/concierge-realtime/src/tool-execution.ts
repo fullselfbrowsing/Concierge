@@ -2,6 +2,7 @@ import type {
   AbortSignalLike,
   BatchDispatchOutcome,
   DispatchRow,
+  FailureOutcomeRow,
   ToolBatch,
   ToolCall,
 } from "@full-self-browsing/concierge";
@@ -35,6 +36,7 @@ interface ToolExecution {
   readonly hostAvailable: (name: string) => boolean;
   readonly acknowledgedHosts: ReadonlySet<string>;
   readonly executor: Executor | undefined;
+  readonly presentOutcome: RealtimeSessionOptions["presentOutcome"];
   readonly onResult: RealtimeSessionOptions["onToolResult"];
 }
 
@@ -72,7 +74,12 @@ function abortedHostWork(
 
 // Publication waits for the whole batch. If navigation overtakes one call,
 // replace even the earlier buffered outputs while reporting each call once.
-export function unavailableToolResults(batch: ToolBatch, config: ToolExecution, firstUnreported: number): { events: RealtimeWireEvent[]; stale: true } {
+export async function unavailableToolResults(
+  batch: ToolBatch,
+  config: ToolExecution,
+  firstUnreported: number,
+): Promise<{ events: RealtimeWireEvent[]; stale: true } | null> {
+  const failures: FailureOutcomeRow[] = [];
   const events: RealtimeWireEvent[] = [];
   for (const [index, call] of batch.calls.entries()) {
     const identity = invocation(batch, call);
@@ -90,8 +97,13 @@ export function unavailableToolResults(batch: ToolBatch, config: ToolExecution, 
       outputIndex: call.outputIndex,
       result: { ok: false, reason: "catalog_stale", message: HOST_UNAVAILABLE.message },
     };
+    failures.push(Object.freeze({ callId: call.callId, reason: row.result.reason, message: row.result.message }));
     invokeHost(() => onResult?.({ source: "page", call: identity, result: row.result }));
     events.push(...config.provider.encodeToolResults({ kind: "completed", rows: [row] }));
+  }
+  if (failures.length > 0) {
+    const report = await config.presentOutcome(Object.freeze({ failures: Object.freeze(failures) }));
+    if (report?.outcome !== "completed" || config.signal.aborted) return null;
   }
   return { events, stale: true };
 }

@@ -70,6 +70,7 @@ async function openPlayer(page: Page, seconds: number): Promise<void> {
             await output.speak(
               { responseId: "reply", userTurnId: "turn", text: "The report is open." },
               controller.signal,
+              () => record("started"),
             );
             record("delivered");
           } catch (error) {
@@ -88,15 +89,15 @@ async function openPlayer(page: Page, seconds: number): Promise<void> {
 test("reports delivery after the actual browser audio ends", async ({ page }) => {
   await openPlayer(page, 0.5);
   await page.getByRole("button", { name: "Speak" }).click();
-  await expect(page.locator("#events")).toHaveText("playing ended delivered");
+  await expect(page.locator("#events")).toHaveText("playing started ended delivered");
   await expect(page.locator("#released")).toHaveText("yes");
 });
 
 test("stops actual browser audio without reporting delivery", async ({ page }) => {
   await openPlayer(page, 4);
   await page.getByRole("button", { name: "Speak" }).click();
-  await expect(page.locator("#events")).toHaveText("playing");
+  await expect(page.locator("#events")).toHaveText("playing started");
   await page.getByRole("button", { name: "Interrupt" }).click();
-  await expect(page.locator("#events")).toHaveText("playing interrupted");
+  await expect(page.locator("#events")).toHaveText("playing started interrupted");
   await expect(page.locator("#released")).toHaveText("yes");
 });
