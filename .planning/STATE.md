@@ -28,7 +28,7 @@ See [PROJECT.md](PROJECT.md) for milestone scope and durable decisions.
 Phase: 17 (Protected Release and Registry Upgrade)
 Plan: 1 of 1
 Status: Awaiting protected publication
-Last activity: 2026-12-11 — Verified v0.5 candidate against Voyza
+Last activity: 2026-12-14 - Completed quick task 261214-h0e: Point ElevenLabs server exports at real helpers under worker/edge conditions
 Total Phases: 7
 
 ## v0.1 Milestone Metrics
@@ -64,6 +64,12 @@ Durable product decisions live in `.planning/PROJECT.md`. The complete v0.1 impl
 - Reproduce path-dependent v0.1 certification checks in the relevant historical checkout. The hosted receipt certifies `161dfb81c1141d498bee6a6130c86984c023f522`.
 - Releasing v0.5 requires candidate evidence and approval through the protected npm workflow.
 - Live ElevenLabs verification requires a configured test voice, private test agent, and server-held credentials. Record unavailable live runs as pending with reproducible steps.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261214-h0e | Point ElevenLabs server exports at real helpers under worker/edge conditions | 2026-12-14 | 5d73916 | [261214-h0e-point-elevenlabs-server-exports-at-real-](./quick/261214-h0e-point-elevenlabs-server-exports-at-real-/) |
 
 ## Deferred Items
 
