@@ -196,6 +196,248 @@ describe("ElevenLabs hosted connection", () => {
   });
 });
 
+// Recorded from the ElevenLabs API on 2026-12-15: core's Zod-derived catalog schemas and what GET /v1/convai/tools/{id} returned for them.
+const recordedOpenStatus = {
+  id: "tool_5401m9xrfmk8enwrwp4pfw0kq8qc",
+  tool_config: {
+    type: "client",
+    name: "open_status",
+    description: "Open the local service status panel",
+    response_timeout_secs: 20,
+    disable_interruptions: false,
+    interruption_mode: "allow",
+    force_pre_tool_speech: false,
+    pre_tool_speech: "auto",
+    assignments: [],
+    tool_call_sound: null,
+    tool_call_sound_behavior: "auto",
+    tool_error_handling_mode: "auto",
+    parameters: {
+      description: "",
+      dynamic_variable: "",
+      is_omitted: false,
+      type: "object",
+      required: [],
+      properties: {},
+    },
+    expects_response: true,
+    dynamic_variables: { dynamic_variable_placeholders: {} },
+    execution_mode: "immediate",
+  },
+  access_info: {
+    is_creator: true,
+    creator_name: "owner@example.com",
+    creator_email: "owner@example.com",
+    role: "admin",
+    anonymous_access_level_override: null,
+    access_source: "creator",
+  },
+  usage_stats: { total_calls: 0, avg_latency_secs: 0 },
+  response_mocks: null,
+  latest_version_id: null,
+};
+const recordedCatalogSchema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  type: "object",
+  properties: {
+    query: { type: "string", minLength: 2, maxLength: 80, description: "Search text" },
+    email: {
+      description: "Contact email",
+      type: "string",
+      format: "email",
+      pattern: "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+    },
+    code: { type: "string", pattern: "^[A-Z]{3}$", description: "Airport code" },
+    guests: { type: "integer", minimum: 1, maximum: 8, description: "Guest count" },
+    budget: { description: "Budget", type: "number", minimum: 0, maximum: 5000 },
+    sort: { default: "price", description: "Sort order", type: "string", enum: ["price", "rating"] },
+    kind: { type: "string", const: "hotel", description: "Kind" },
+    tags: { type: "array", items: { type: "string", description: "Tag" }, description: "Tags" },
+    dates: {
+      type: "object",
+      properties: {
+        checkIn: {
+          type: "string",
+          format: "date",
+          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+          description: "Check-in date",
+        },
+        nights: { type: "integer", exclusiveMinimum: 0, maximum: 9007199254740991, description: "Nights" },
+      },
+      required: ["checkIn", "nights"],
+      description: "Dates",
+    },
+  },
+  required: ["query", "code", "guests", "kind", "tags", "dates"],
+};
+const recordedStoredSchema = {
+  description: "",
+  dynamic_variable: "",
+  is_omitted: false,
+  type: "object",
+  required: ["query", "code", "guests", "kind", "tags", "dates"],
+  properties: {
+    query: {
+      type: "string",
+      description: "Search text",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    email: {
+      type: "string",
+      description: "Contact email",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    code: {
+      type: "string",
+      description: "Airport code",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    guests: {
+      type: "integer",
+      description: "Guest count",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    budget: {
+      type: "number",
+      description: "Budget",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    sort: {
+      type: "string",
+      description: "Sort order",
+      enum: ["price", "rating"],
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    kind: {
+      type: "string",
+      description: "Kind",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+    tags: {
+      description: "Tags",
+      dynamic_variable: "",
+      constant_value: null,
+      is_omitted: false,
+      type: "array",
+      items: {
+        type: "string",
+        description: "Tag",
+        enum: null,
+        is_system_provided: false,
+        dynamic_variable: "",
+        allowed_values: null,
+        allowed_values_dynamic_variable: "",
+        constant_value: "",
+        is_omitted: false,
+      },
+    },
+    dates: {
+      description: "Dates",
+      dynamic_variable: "",
+      is_omitted: false,
+      type: "object",
+      required: ["checkIn", "nights"],
+      properties: {
+        checkIn: {
+          type: "string",
+          description: "Check-in date",
+          enum: null,
+          is_system_provided: false,
+          dynamic_variable: "",
+          allowed_values: null,
+          allowed_values_dynamic_variable: "",
+          constant_value: "",
+          is_omitted: false,
+        },
+        nights: {
+          type: "integer",
+          description: "Nights",
+          enum: null,
+          is_system_provided: false,
+          dynamic_variable: "",
+          allowed_values: null,
+          allowed_values_dynamic_variable: "",
+          constant_value: "",
+          is_omitted: false,
+        },
+      },
+    },
+  },
+};
+const recordedOptionalSchema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  type: "object",
+  properties: { page: { description: "Page", type: "integer", minimum: 1, maximum: 50 } },
+};
+const recordedOptionalStored = {
+  description: "",
+  dynamic_variable: "",
+  is_omitted: false,
+  type: "object",
+  required: [],
+  properties: {
+    page: {
+      type: "integer",
+      description: "Page",
+      enum: null,
+      is_system_provided: false,
+      dynamic_variable: "",
+      allowed_values: null,
+      allowed_values_dynamic_variable: "",
+      constant_value: "",
+      is_omitted: false,
+    },
+  },
+};
+
+const catalogTool = (parameters: unknown) => ({ type: "client", name: "catalog_lookup", expects_response: true, parameters });
+const checkCatalog = (expected: unknown, stored: unknown) => verifyElevenLabsClientTools(
+  [{ name: "catalog_lookup", parameters: expected }],
+  [catalogTool(stored)],
+);
+const parametersMismatch = [{ toolName: "catalog_lookup", reason: "parameters" }];
+
 describe("ElevenLabs hosted protocol", () => {
   beforeEach(resetContract);
 
@@ -323,6 +565,85 @@ describe("ElevenLabs hosted protocol", () => {
       { toolName: "unregistered", reason: "unexpected" },
     ]);
   });
+
+  it("accepts the recorded export of a tool without parameters", () => {
+    expect(verifyElevenLabsClientTools(
+      [{ name: "open_status", parameters: { type: "object", properties: {}, required: [] } }],
+      [recordedOpenStatus],
+    )).toEqual([]);
+  });
+
+  it("accepts the recorded export of a Zod-derived catalog schema", () => {
+    expect(checkCatalog(recordedCatalogSchema, recordedStoredSchema)).toEqual([]);
+  });
+
+  it("accepts the recorded export of a catalog schema without required fields", () => {
+    expect(checkCatalog(recordedOptionalSchema, recordedOptionalStored)).toEqual([]);
+  });
+
+  it("ignores keywords ElevenLabs rejects in the app's schema", () => {
+    const strict = structuredClone(recordedCatalogSchema);
+    Object.assign(strict, { additionalProperties: false });
+    Object.assign(strict.properties.dates, { additionalProperties: false });
+    Object.assign(strict.properties.tags, { minItems: 1, maxItems: 5, uniqueItems: true });
+    expect(checkCatalog(strict, recordedStoredSchema)).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([
+    ["is_omitted", true],
+    ["dynamic_variable", "user_id"],
+    ["constant_value", "x"],
+    ["is_system_provided", true],
+    ["allowed_values", ["a"]],
+    ["allowed_values_dynamic_variable", "v"],
+  ])("always reports a parameter with %s set to %j", (name, value) => {
+    const stored = structuredClone(recordedStoredSchema);
+    Object.assign(stored.properties.query, { [name]: value });
+    expect(checkCatalog(recordedCatalogSchema, stored)).toEqual(parametersMismatch);
+    expect(checkCatalog(stored, stored)).toEqual(parametersMismatch);
+  });
+
+  it("treats a null enum as absent but still compares enum values", () => {
+    const property = (value: object) => ({ type: "object", properties: { value }, required: ["value"] });
+    expect(checkCatalog(property({ type: "string" }), property({ type: "string", enum: null }))).toEqual([]);
+    expect(checkCatalog(property({ type: "string", enum: ["a"] }), property({ type: "string", enum: ["b"] })))
+      .toEqual(parametersMismatch);
+    expect(checkCatalog(property({ type: "string", enum: ["a"] }), property({ type: "string", enum: null })))
+      .toEqual(parametersMismatch);
+    // A nullable anyOf is a different schema, not a spelling of the plain type.
+    expect(checkCatalog(property({ anyOf: [{ type: "string" }, { type: "null" }] }), property({ type: "string" })))
+      .toEqual(parametersMismatch);
+  });
+
+  it("treats an empty required list as absent but still compares required names", () => {
+    const schema = { type: "object", properties: { query: { type: "string" } } };
+    expect(checkCatalog(schema, { ...schema, required: [] })).toEqual([]);
+    expect(checkCatalog({ ...schema, required: [] }, schema)).toEqual([]);
+    expect(checkCatalog({ ...schema, required: ["query"] }, { ...schema, required: [] })).toEqual(parametersMismatch);
+  });
+
+  it("compares property names and enum literals that look like skipped fields", () => {
+    const named = (name: string) => ({ type: "object", properties: { [name]: { type: "string" } } });
+    const empty = { type: "object", properties: {} };
+    expect(checkCatalog(named("dynamic_variable"), named("dynamic_variable"))).toEqual([]);
+    expect(checkCatalog(empty, named("dynamic_variable"))).toEqual(parametersMismatch);
+    expect(checkCatalog(named("dynamic_variable"), empty)).toEqual(parametersMismatch);
+    expect(checkCatalog(empty, named("minLength"))).toEqual(parametersMismatch);
+    const literal = (value: object) => ({ type: "object", properties: { value: { enum: [value] } } });
+    expect(checkCatalog(literal({ value: "a" }), literal({ is_omitted: false, value: "a" }))).toEqual(parametersMismatch);
+    expect(checkCatalog(literal({ is_omitted: true }), literal({ is_omitted: true }))).toEqual([]);
+  });
+
+  it.each<[string, (stored: typeof recordedStoredSchema) => void]>([
+    ["a property type", (stored) => { stored.properties.query.type = "number"; }],
+    ["the root required list", (stored) => { stored.required = stored.required.filter((name) => name !== "dates"); }],
+    ["an items type", (stored) => { stored.properties.tags.items.type = "number"; }],
+    ["an enum value", (stored) => { stored.properties.sort.enum = ["price", "distance"]; }],
+  ])("reports drift in %s on a recorded export", (_label, drift) => {
+    const stored = structuredClone(recordedStoredSchema);
+    drift(stored);
+    expect(checkCatalog(recordedCatalogSchema, stored)).toEqual(parametersMismatch);
+  });
 });
 
 describe("ElevenLabs private token", () => {
@@ -429,13 +750,26 @@ it("keeps corrected private replies hidden after an interruption and closes on a
   expect(live.close).toHaveBeenCalledOnce();
 });
 
-it.each(["const", "enum"])("compares literal keys and nested arrays inside %s", (keyword) => {
+it("compares literal keys and nested arrays inside enum", () => {
   const schema = (title: string) => {
     const literal = { title, description: "literal", required: ["b", "a"] };
-    return { type: "object", properties: { value: { [keyword]: keyword === "enum" ? [literal] : literal } } };
+    return { type: "object", properties: { value: { enum: [literal] } } };
   };
   const expected = [{ name: "lookup", parameters: schema("A") }];
   const configured = (title: string) => [{ type: "client", name: "lookup", expects_response: true, parameters: schema(title) }];
   expect(verifyElevenLabsClientTools(expected, configured("A"))).toEqual([]);
   expect(verifyElevenLabsClientTools(expected, configured("B"))).toEqual([{ toolName: "lookup", reason: "parameters" }]);
+});
+
+// ElevenLabs drops const when it stores a tool, so the verifier ignores it.
+// Concierge still validates arguments with the action's schema before the handler runs.
+it("ignores const, which ElevenLabs does not store", () => {
+  const schema = (title: string) => {
+    const literal = { title, description: "literal", required: ["b", "a"] };
+    return { type: "object", properties: { value: { const: literal } } };
+  };
+  const expected = [{ name: "lookup", parameters: schema("A") }];
+  const configured = (title: string) => [{ type: "client", name: "lookup", expects_response: true, parameters: schema(title) }];
+  expect(verifyElevenLabsClientTools(expected, configured("A"))).toEqual([]);
+  expect(verifyElevenLabsClientTools(expected, configured("B"))).toEqual([]);
 });
