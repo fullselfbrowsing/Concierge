@@ -528,6 +528,23 @@ const schemaValues = new Set([
   "contentSchema",
 ]);
 const annotations = new Set(["$schema", "$id", "title", "description"]);
+const unstoredKeywords = new Set([
+  // ElevenLabs drops these when it stores a tool.
+  "minLength", "maxLength", "pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+  "multipleOf", "default", "const",
+  // ElevenLabs rejects these, so a registered schema cannot contain them.
+  "additionalProperties", "minItems", "maxItems", "uniqueItems",
+]);
+// ElevenLabs adds these to each stored schema node. Any other value makes
+// ElevenLabs fill or hide the parameter, so the model cannot control it.
+const platformDefaults = new Map<string, (value: unknown) => boolean>([
+  ["dynamic_variable", (value) => value === ""],
+  ["allowed_values_dynamic_variable", (value) => value === ""],
+  ["is_omitted", (value) => value === false],
+  ["is_system_provided", (value) => value === false],
+  ["allowed_values", (value) => value === null],
+  ["constant_value", (value) => value === "" || value === null],
+]);
 
 function canonicalSchema(value: unknown, position: "schema" | "map" | "literal" = "schema", unordered = false): string {
   if (Array.isArray(value)) {
@@ -539,12 +556,22 @@ function canonicalSchema(value: unknown, position: "schema" | "map" | "literal" 
   if (record === null) return JSON.stringify(value);
   const entries: string[] = [];
   for (const name of Object.keys(record).sort()) {
-    if (position === "schema" && annotations.has(name)) continue;
+    const item = ownData(record, name);
+    if (position === "schema") {
+      if (annotations.has(name) || unstoredKeywords.has(name)) continue;
+      if (name === "enum" && item === null) continue;
+      if (name === "required" && Array.isArray(item) && item.length === 0) continue;
+      const neutral = platformDefaults.get(name);
+      if (neutral !== undefined) {
+        if (neutral(item)) continue;
+        throw new Error("ElevenLabs controls this parameter.");
+      }
+    }
     let child: "schema" | "map" | "literal" = "literal";
     if (position === "map" || (position === "schema" && schemaValues.has(name))) child = "schema";
     else if (position === "schema" && schemaMaps.has(name)) child = "map";
     const sortArray = position === "schema" && (name === "required" || name === "enum");
-    entries.push(`${JSON.stringify(name)}:${canonicalSchema(ownData(record, name), child, sortArray)}`);
+    entries.push(`${JSON.stringify(name)}:${canonicalSchema(item, child, sortArray)}`);
   }
   return `{${entries.join(",")}}`;
 }
@@ -553,6 +580,19 @@ function canonicalSchema(value: unknown, position: "schema" | "map" | "literal" 
  * Compare the app's allowed tool contracts with the client tools assigned to
  * the deployed agent version. Pass an export of those tools, including
  * parameter schemas and waits for results.
+ *
+ * ElevenLabs stores each parameter schema with its own fields and keeps only
+ * part of JSON Schema. The check accepts those fields at their defaults,
+ * treats `enum: null` and an empty `required` list as absent, and ignores
+ * keywords ElevenLabs drops or rejects, such as `minLength`, `pattern`,
+ * `format`, `minimum`, `default`, `const`, and `additionalProperties`.
+ * Concierge still validates arguments with the action's schema before a
+ * handler runs. Tool names, `type`, `properties`, `required`, `items`, and
+ * `enum` must match.
+ *
+ * It always reports `parameters` for a dynamic variable, a constant value,
+ * allowed values, or a parameter ElevenLabs omits or provides itself, because
+ * the model cannot control it.
  */
 export function verifyElevenLabsClientTools(
   expected: ReadonlyArray<ElevenLabsClientToolContract>,
