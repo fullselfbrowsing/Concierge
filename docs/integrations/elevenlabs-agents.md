@@ -197,6 +197,16 @@ Pass the deployed tool export and the runtime demo token to
 tools during deployment or CI. For a larger app, collect the tool contracts
 from every supported stage and the authenticated host tool registry.
 
+The check accepts the defaults ElevenLabs stores on each parameter and ignores
+keywords it does not store, such as `minLength`, `pattern`, `format`,
+`minimum`, `default`, and `const`; Concierge still validates page-action
+arguments against the action's schema before the handler runs. It still
+reports a parameter that uses a dynamic variable, a constant value, or allowed
+values, or that ElevenLabs omits or fills in on the server. ElevenLabs
+requires a description on every parameter and rejects `$schema`,
+`additionalProperties`, `minItems`, `maxItems`, `uniqueItems`, and
+nullable `anyOf`, so register an ElevenLabs-compatible schema.
+
 Ask the agent to open the status panel and check service health. Watch the
 panel, listen to the agent's result, and check the caption. Use
 `handle.session.setContext({ pathname: "/other" })` and check that a later
