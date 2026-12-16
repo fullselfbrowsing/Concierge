@@ -42,4 +42,7 @@ Subpaths:
 See the [Realtime integration guide](https://github.com/fullselfbrowsing/Concierge/blob/main/docs/integrations/realtime.md)
 for ordered host tools, act-then-speak mode, and the two ElevenLabs examples.
 
+Install the same version as `@full-self-browsing/concierge`. Upgrading from
+0.4? See the [0.4 to 0.5 migration guide](https://github.com/fullselfbrowsing/Concierge/blob/main/docs/migrations/0.4-to-0.5.md).
+
 Requires Node 22.12 or newer and core contract v4.

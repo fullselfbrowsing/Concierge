@@ -214,6 +214,21 @@ panel, listen to the agent's result, and check the caption. Use
 turn or `handle.interrupt()`. Stop with `await handle.stop()` before starting
 another connection.
 
+## Browser support
+
+- In live testing with `@elevenlabs/client` 1.40.1, the hosted Agents WebRTC
+  connection worked in Chromium and Firefox: page action, host lookup,
+  captions, typed turn, stale-call rejection, interruption, and teardown.
+- In Playwright's WebKit, the SDK's LiveKit signalling WebSocket closed right
+  after connecting, so `WebRTCConnection.create` never produced a connection.
+- Concierge fails closed. The session reports a `channel_fault` diagnostic and
+  status `failed`, and startup rejects with the generic start error.
+- Real Safari has not been verified. Test it before offering hosted Agents to
+  Safari users, or offer another mode there.
+- The ElevenLabs speech path used by the text-to-speech mode (server synthesis
+  and local playback) passed in Chromium, Firefox, and WebKit. See
+  [the guide](./elevenlabs-tts.md).
+
 ## Correlation and delivery
 
 - ElevenLabs supplies the client-tool call IDs. Each delivery is handled at

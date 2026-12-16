@@ -10,9 +10,9 @@ React lifecycle bindings and optional action-state chrome for an existing
 [`@full-self-browsing/concierge`](https://github.com/fullselfbrowsing/Concierge)
 instance and bridge registry.
 
-Version 0.4 is a public preview of contract 4. It supports React 18 and 19,
+Version 0.5 is a public preview of contract 4. It supports React 18 and 19,
 requires Node 22.12 or newer for server rendering, and does not support Edge
-runtimes in the 0.4 line. `useConciergeActivity` now returns the last observer
+runtimes in the 0.5 line. `useConciergeActivity` returns the last observer
 event, and `useConciergeBridge` accepts `null` to unregister.
 
 ## Entry points

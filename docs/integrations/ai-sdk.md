@@ -13,8 +13,8 @@ It does not depend on experimental AI SDK callbacks.
 AI SDK 7 and React:
 
 ```sh
-pnpm add @full-self-browsing/concierge@^0.4 \
-  @full-self-browsing/concierge-react@^0.4 \
+pnpm add @full-self-browsing/concierge@^0.5 \
+  @full-self-browsing/concierge-react@^0.5 \
   ai@^7 @ai-sdk/react@^4
 ```
 
