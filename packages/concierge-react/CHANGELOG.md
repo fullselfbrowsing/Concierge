@@ -1,5 +1,14 @@
 # @full-self-browsing/concierge-react
 
+## 0.5.0
+
+### Minor Changes
+
+- 542cdcf: Ship the shared Realtime session with acknowledged catalog binding, ordered page
+  and host tool execution, and playback-aware delivery. Add optional ElevenLabs
+  speech and hosted Agents integrations while retaining the default OpenAI voice
+  mode and contract v4.
+
 ## 0.4.0
 
 ### Minor Changes
