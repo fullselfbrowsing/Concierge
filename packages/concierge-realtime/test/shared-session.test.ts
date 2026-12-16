@@ -576,3 +576,52 @@ it("waits for the speech sink's start notification and withholds it on synthesis
   expect(onPlayback).toHaveBeenCalledExactlyOnceWith({ kind: "cleared", responseId: "synthesizing" });
   await handle.stop();
 });
+
+it.each(["beginTurn", "interrupt"] as const)("keeps a drained readback for attestation only across a human turn start (%s)", async (boundary) => {
+  const reports: unknown[] = [];
+  const extractBatch: RealtimeProvider["extractBatch"] = (source) => {
+    // Only the review response defers; the voicing response opens no group of its own.
+    if ((source.raw as { responseId?: string }).responseId === "review") {
+      source.deferUntilDelivered?.((report) => reports.push(report));
+    }
+    return null;
+  };
+  const { fake, handle } = await open({
+    turnSource: "explicit", attestationWindowMs: 1_000,
+    scheduler: () => () => {},
+    provider: fakeProvider({ extractBatch }),
+  });
+  handle.beginTurn("t1");
+  response(fake, "review", []);
+  handle.attachReadbackHash("review", "hash-1");
+  fake.emit({ kind: "response.created", responseId: "voice" });
+  fake.emit({ kind: "playback", event: { kind: "started", responseId: "voice" } });
+  complete(fake, "voice", []);
+  fake.emit({ kind: "playback", event: { kind: "drained", responseId: "voice" } });
+  expect(reports).toEqual([]);
+  if (boundary === "beginTurn") handle.beginTurn("t2");
+  else handle.interrupt();
+  handle.attest({ act: "confirmed", actId: "act-1", readbackHash: "hash-1", userTurnId: "t2" });
+  expect(reports).toEqual(boundary === "beginTurn"
+    ? [expect.objectContaining({
+      responseId: "review", outcome: "completed", readbackHash: "hash-1",
+      attestation: expect.objectContaining({ actId: "act-1", userTurnId: "t2" }),
+    })]
+    : [expect.objectContaining({ responseId: "review", outcome: "interrupted" })]);
+  await handle.stop();
+});
+
+it("runs a new turn's page tool while host work from an abandoned turn is still pending", async () => {
+  const executor = vi.fn(() => new Promise(() => {}));
+  const { fake, handle, handler } = await open({
+    bargeIn: { abortWork: false },
+    foreignTools: () => [{ name: "inventory" }],
+    executeForeignTool: executor,
+  });
+  response(fake, "old", ["inventory"]);
+  await vi.waitFor(() => expect(executor).toHaveBeenCalledOnce());
+  fake.emit({ kind: "turn.started", turnId: "t2" });
+  response(fake, "new", ["lookup"]);
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
+  await handle.stop();
+});

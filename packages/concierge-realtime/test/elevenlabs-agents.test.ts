@@ -682,6 +682,31 @@ it("requires beginTurn for explicit hosted tools and reports unsupported respons
   await handle.stop();
 });
 
+it("keeps the app's explicit turn when the provider reports an interruption", async () => {
+  resetContract();
+  const live = fixture();
+  const host = vi.fn(() => ({ ok: true }));
+  const handle = await createRealtimeSession({
+    concierge: createConcierge({ stages: [{ id: "page", match: () => true, actions: [] }] }),
+    provider: createElevenLabsAgentsProvider(),
+    channel: createElevenLabsAgentsChannel({ connect: async () => live.connection, getConversationToken: async () => "token" }),
+    initialContext: {}, sessionId: "app", turnSource: "explicit", presentOutcome,
+    foreignTools: () => [{ name: "lookup" }], executeForeignTool: host,
+  });
+  await vi.waitFor(() => expect(live.onMessage).toHaveBeenCalledOnce());
+  handle.beginTurn("human-1");
+  live.emit({ type: "interruption", interruption_event: { event_id: 5 } });
+  live.emit(transcript(6, "Find it"));
+  live.emit(tool("call-1", "lookup", 7));
+  await vi.waitFor(() => expect(host).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ callId: "call-1", userTurnId: "human-1" }), expect.anything(),
+  ));
+  await vi.waitFor(() => expect(live.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    type: "client_tool_result", tool_call_id: "call-1", is_error: false,
+  })));
+  await handle.stop();
+});
+
 it("settles superseded calls and ignores interruptions older than the current transcript", async () => {
   const { channel, live } = await openChannel();
   const observer = vi.fn();

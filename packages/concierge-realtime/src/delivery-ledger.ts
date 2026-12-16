@@ -64,9 +64,19 @@ function snapshotAttestation(
   );
 }
 
+type RevokeAllOptions = Readonly<{
+  retainPlaying?: boolean | undefined;
+  // Keep groups whose readback already drained and is waiting for the
+  // human's attestation. Only a new human turn passes this: that turn is
+  // the one expected to confirm, so revoking its readback would make the
+  // confirmation unreachable.
+  retainHolding?: boolean | undefined;
+}>;
+
 export interface RealtimeDeliveryLedgerInternal extends RealtimeDeliveryLedger {
   rememberOriginTurn(originResponseId: string, userTurnId: string): void;
   revokeOrigins(originResponseIds: readonly string[]): void;
+  revokeAll(options?: RevokeAllOptions | undefined): void;
 }
 
 /**
@@ -283,13 +293,13 @@ export function createRealtimeDeliveryLedger(
         settle(group, "interrupted");
       }
     },
-    revokeAll(
-      options?: Readonly<{ retainPlaying?: boolean | undefined }> | undefined,
-    ): void {
+    revokeAll(options?: RevokeAllOptions | undefined): void {
       const retainPlaying: boolean = options?.retainPlaying === true;
+      const retainHolding: boolean = options?.retainHolding === true;
       for (const group of [...groups]) {
         if (group.settled) continue;
         if (retainPlaying && group.playing) continue;
+        if (retainHolding && group.holding) continue;
         if (group.voicerId === undefined) diagnose("delivery_unbound", group.originResponseId);
         else diagnose("delivery_revoked", group.originResponseId);
         settle(group, "interrupted");

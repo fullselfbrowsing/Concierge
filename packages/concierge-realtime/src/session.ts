@@ -596,9 +596,22 @@ export async function createRealtimeSession(
     for (const abort of aborts) invokeHost(abort);
   };
 
-  const abandonTurn = (notifyProvider: boolean): void => {
+  // `cause` says who ended the turn. "turn" is a human turn start, "provider"
+  // is the provider reporting that the human started speaking, and "local"
+  // covers every other abandonment: interrupt(), stop intents, aborts,
+  // failures and stop.
+  const abandonTurn = (
+    notifyProvider: boolean,
+    cause: "local" | "turn" | "provider" = "local",
+  ): void => {
     turnEpoch++;
-    if (turnSource === "explicit") turnLedger.reset();
+    // A fresh chain keeps the next turn's tools from waiting behind
+    // abandoned work, which may keep running when abortWork is false. Runs
+    // from the abandoned turn still discard their output.
+    workTail = Promise.resolve();
+    // In explicit mode the human starting to speak follows the app's
+    // beginTurn, so a provider interruption keeps the app's turn open.
+    if (turnSource === "explicit" && cause !== "provider") turnLedger.reset();
     queuedSpeech = undefined;
     requests.clear();
     generatingResponses.clear();
@@ -631,8 +644,11 @@ export async function createRealtimeSession(
     }
     for (const responseId of pendingTranscripts.keys()) discardTranscript(responseId);
     if (abortWork || silentSelection || localCatalog) abortInFlightWork();
+    // A human turn start keeps readbacks that already drained and wait for
+    // that human's attestation. Every other abandonment revokes them.
     deliveryLedger.revokeAll(Object.freeze({
       retainPlaying: !silentSelection && revokeOn === "playback-cleared" && notifyProvider,
+      retainHolding: cause === "turn",
     }));
     if (active && runtimeStatus !== "connecting") setRuntimeStatus("listening");
   };
@@ -640,7 +656,7 @@ export async function createRealtimeSession(
   const startTurn = (turnId: string, notifyProvider: boolean): void => {
     if (humanTurns.get(turnId) === true) return;
     humanTurns.set(turnId, true);
-    abandonTurn(notifyProvider);
+    abandonTurn(notifyProvider, "turn");
     turnLedger.openTurn(turnId);
   };
 
@@ -829,7 +845,9 @@ export async function createRealtimeSession(
         return await dispatch(Object.freeze({ ...group, signal: page.signal }));
       } finally {
         work.signal.removeEventListener("abort", page.abort);
-        abortPageDispatch = undefined;
+        // Runs from an abandoned turn can overlap the current one. Clear the
+        // handle only if it still belongs to this dispatch.
+        if (abortPageDispatch === page.abort) abortPageDispatch = undefined;
       }
     };
     const isCurrent = (): boolean => isTurnCurrent() &&
@@ -895,7 +913,9 @@ export async function createRealtimeSession(
         }
       } finally {
         inFlightWork.delete(responseId);
-        if (active && runtimeStatus === "working") setRuntimeStatus("listening");
+        if (active && binding.epoch === turnEpoch && runtimeStatus === "working") {
+          setRuntimeStatus("listening");
+        }
       }
     };
     workTail = workTail.then(run, run);
@@ -1052,7 +1072,7 @@ export async function createRealtimeSession(
         }
         return;
       case "response.interrupted":
-        abandonTurn(false);
+        abandonTurn(false, "provider");
         return;
       case "provider.status":
         setRuntimeStatus(signal.status);
