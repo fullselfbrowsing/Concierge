@@ -28,7 +28,7 @@ See [PROJECT.md](PROJECT.md) for milestone scope and durable decisions.
 Phase: 17 (Protected Release and Registry Upgrade)
 Plan: 1 of 1
 Status: Awaiting protected publication
-Last activity: 2026-12-14 - Completed quick task 261214-h0e: Point ElevenLabs server exports at real helpers under worker/edge conditions
+Last activity: 2026-12-15 - Completed quick task 261215-ouh: Accept ElevenLabs stored schema defaults in verifyElevenLabsClientTools
 Total Phases: 7
 
 ## v0.1 Milestone Metrics
@@ -70,6 +70,7 @@ Durable product decisions live in `.planning/PROJECT.md`. The complete v0.1 impl
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261214-h0e | Point ElevenLabs server exports at real helpers under worker/edge conditions | 2026-12-14 | 5d73916 | [261214-h0e-point-elevenlabs-server-exports-at-real-](./quick/261214-h0e-point-elevenlabs-server-exports-at-real-/) |
+| 261215-ouh | Accept ElevenLabs stored schema defaults in verifyElevenLabsClientTools | 2026-12-15 | 30882ea | [261215-ouh-accept-elevenlabs-stored-schema-defaults](./quick/261215-ouh-accept-elevenlabs-stored-schema-defaults/) |
 
 ## Deferred Items
 
