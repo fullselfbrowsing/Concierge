@@ -6,6 +6,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+// @ts-expect-error Release policy is JavaScript outside the Svelte package program.
+import { sourceCorePeerTarget } from "../../../scripts/release/config.mjs";
 
 type ExportConditions = {
   readonly types: string;
@@ -109,9 +111,10 @@ describe("the built @full-self-browsing/concierge-svelte entries", () => {
     expect(manifest.scripts.build).toBe("svelte-package");
     expect(JSON.stringify(manifest)).not.toContain("tsdown");
     expect(manifest.dependencies?.["@full-self-browsing/concierge"]).toBeUndefined();
-    expect(manifest.peerDependencies["@full-self-browsing/concierge"]).toBe(
-      "workspace:^",
-    );
+    expect(() => sourceCorePeerTarget(
+      manifest.peerDependencies["@full-self-browsing/concierge"],
+      manifest.version,
+    )).not.toThrow();
     expect(Object.keys(rootConditions)).toEqual([
       "types",
       "svelte",

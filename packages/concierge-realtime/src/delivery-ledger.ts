@@ -64,8 +64,19 @@ function snapshotAttestation(
   );
 }
 
+type RevokeAllOptions = Readonly<{
+  retainPlaying?: boolean | undefined;
+  // Keep groups whose readback already drained and is waiting for the
+  // human's attestation. Only a new human turn passes this: that turn is
+  // the one expected to confirm, so revoking its readback would make the
+  // confirmation unreachable.
+  retainHolding?: boolean | undefined;
+}>;
+
 export interface RealtimeDeliveryLedgerInternal extends RealtimeDeliveryLedger {
   rememberOriginTurn(originResponseId: string, userTurnId: string): void;
+  revokeOrigins(originResponseIds: readonly string[]): void;
+  revokeAll(options?: RevokeAllOptions | undefined): void;
 }
 
 /**
@@ -94,7 +105,7 @@ export function createRealtimeDeliveryLedger(
   // live set rather than the whole session's history.
   const groups: DeliveryGroup[] = [];
   const unbound: DeliveryGroup[] = [];
-  const byVoicer: Map<string, DeliveryGroup> = new Map();
+  const byVoicer: Map<string, Set<DeliveryGroup>> = new Map();
 
   const diagnose = (code: "delivery_revoked" | "delivery_unbound", responseId?: string): void => {
     notifyDiagnostic(config.onDiagnostic, createDiagnostic(code, responseId));
@@ -148,7 +159,11 @@ export function createRealtimeDeliveryLedger(
     group.playing = false;
     group.cancelHold?.();
     group.cancelHold = undefined;
-    if (group.voicerId !== undefined) byVoicer.delete(group.voicerId);
+    if (group.voicerId !== undefined) {
+      const bound = byVoicer.get(group.voicerId);
+      bound?.delete(group);
+      if (bound?.size === 0) byVoicer.delete(group.voicerId);
+    }
     const unboundIndex: number = unbound.indexOf(group);
     if (unboundIndex >= 0) unbound.splice(unboundIndex, 1);
     const openIndex: number = groups.indexOf(group);
@@ -231,47 +246,60 @@ export function createRealtimeDeliveryLedger(
         return;
       }
     },
-    bindResponse(responseId: string): void {
+    bindResponse(responseId: string, originResponseIds?: ReadonlyArray<string>): void {
       if (!validIdentifier(responseId) || byVoicer.has(responseId)) return;
-      const group: DeliveryGroup | undefined = unbound.shift();
-      if (group === undefined) return;
-      group.voicerId = responseId;
-      byVoicer.set(responseId, group);
+      const matches = originResponseIds === undefined
+        ? unbound.slice(0, 1)
+        : unbound.filter((group) => originResponseIds.includes(group.originResponseId));
+      if (matches.length === 0) return;
+      for (const group of matches) {
+        unbound.splice(unbound.indexOf(group), 1);
+        group.voicerId = responseId;
+      }
+      byVoicer.set(responseId, new Set(matches));
     },
     playbackStarted(responseId: string): void {
-      const group: DeliveryGroup | undefined = byVoicer.get(responseId);
-      if (group === undefined || group.settled) return;
-      group.playing = true;
+      for (const group of byVoicer.get(responseId) ?? []) group.playing = true;
     },
     playbackDrained(responseId: string): void {
-      const group: DeliveryGroup | undefined = byVoicer.get(responseId);
-      if (group === undefined || group.settled) return;
-      group.playing = false;
-      completeGroup(group);
+      for (const group of byVoicer.get(responseId) ?? []) {
+        if (group.holding) continue;
+        group.playing = false;
+        completeGroup(group);
+      }
     },
     playbackCleared(responseId: string): void {
-      const group: DeliveryGroup | undefined = byVoicer.get(responseId);
-      if (group === undefined || group.settled) return;
-      diagnose("delivery_revoked", group.originResponseId);
-      settle(group, "interrupted");
-    },
-    generationCompleted(responseId: string): void {
-      const group: DeliveryGroup | undefined = byVoicer.get(responseId);
-      if (group === undefined || group.settled || group.playing) return;
-      if (config.deliveryEvidence === "buffer-drain") {
+      for (const group of byVoicer.get(responseId) ?? []) {
         diagnose("delivery_revoked", group.originResponseId);
         settle(group, "interrupted");
-        return;
       }
-      completeGroup(group);
     },
-    revokeAll(
-      options?: Readonly<{ retainPlaying?: boolean | undefined }> | undefined,
-    ): void {
+    generationCompleted(responseId: string): void {
+      for (const group of byVoicer.get(responseId) ?? []) {
+        if (group.playing || group.holding) continue;
+        if (config.deliveryEvidence === "buffer-drain") {
+          diagnose("delivery_revoked", group.originResponseId);
+          settle(group, "interrupted");
+        } else {
+          completeGroup(group);
+        }
+      }
+    },
+    revokeOrigins(originResponseIds): void {
+      for (const origin of originResponseIds) {
+        const group = findOpenGroup(origin);
+        if (group === undefined) continue;
+        diagnose("delivery_revoked", origin);
+        settle(group, "interrupted");
+      }
+    },
+    revokeAll(options?: RevokeAllOptions | undefined): void {
       const retainPlaying: boolean = options?.retainPlaying === true;
+      const retainHolding: boolean = options?.retainHolding === true;
       for (const group of [...groups]) {
         if (group.settled) continue;
         if (retainPlaying && group.playing) continue;
+        if (retainHolding && group.holding) continue;
         if (group.voicerId === undefined) diagnose("delivery_unbound", group.originResponseId);
         else diagnose("delivery_revoked", group.originResponseId);
         settle(group, "interrupted");

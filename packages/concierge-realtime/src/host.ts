@@ -9,6 +9,7 @@ const DIAGNOSTIC_MESSAGES: Readonly<Record<RealtimeDiagnosticCode, string>> =
       "The agent rejected a catalog publication; the last acknowledged catalog still stands.",
     catalog_unacknowledged:
       "A catalog publication was not acknowledged before the timeout.",
+    catalog_collision: "A host tool was excluded because its name is ambiguous.",
     batch_extract_failed:
       "The provider could not extract a tool batch from a completed response.",
     delivery_revoked: "A pending delivery was revoked before it reached the human.",
@@ -19,6 +20,8 @@ const DIAGNOSTIC_MESSAGES: Readonly<Record<RealtimeDiagnosticCode, string>> =
       "A host-signalled provider requires a playback source; consent was clamped to none.",
     follow_up_failed:
       "A tool-result or follow-up event was not sent; remaining events were withheld.",
+    response_request_rejected: "A response request raced with an already settled transition.",
+    speech_failed: "The reply could not be played.",
   });
 
 interface TimerHost {

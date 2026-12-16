@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:pa
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-export const DEFAULT_RELEASE_LINE_PATH = join(ROOT, ".release/lines/0.4.json");
+export const APPROVED_RELEASE_LINES = Object.freeze(["0.4", "0.5"]);
 
 const PACKAGE_NAMES = Object.freeze([
   "@full-self-browsing/concierge",
@@ -107,6 +107,27 @@ export function isReleaseLineVersion(value, releaseLine) {
     value.split(".").slice(0, 2).join(".") === releaseLine;
 }
 
+function releaseLinePath(version) {
+  const line = isStableVersion(version) ? version.split(".").slice(0, 2).join(".") : null;
+  assert(APPROVED_RELEASE_LINES.includes(line), "CONFIG_IDENTITY", "core version has no approved release line");
+  return join(ROOT, ".release", "lines", `${line}.json`);
+}
+
+export function sourceCorePeerTarget(peer, currentVersion) {
+  if (peer === "workspace:^") return null;
+  const match = /^workspace:\^(\d+\.\d+\.\d+) \|\| \^(\d+\.\d+\.\d+)$/u.exec(peer ?? "");
+  assert(
+    match !== null && isStableVersion(currentVersion) && match[1] === currentVersion,
+    "VERSION_PEER",
+    `source core peer must start at ${currentVersion} and bound its next minor`,
+  );
+  const [major, minor] = currentVersion.split(".");
+  const target = `${major}.${Number(minor) + 1}.0`;
+  assert(match[2] === target, "VERSION_PEER", `core peer transition must target ${target}`);
+  loadReleaseLineForVersion(target);
+  return target;
+}
+
 function validateReleaseLine(config, source, path) {
   exactKeys(
     config,
@@ -150,10 +171,10 @@ function validateReleaseLine(config, source, path) {
     "compatibility configuration",
   );
   assert(
-    config.schemaVersion === 1 && config.releaseLine === "0.4" &&
-      config.contractVersion === 4 && config.initialVersion === "0.4.0",
+    config.schemaVersion === 1 && APPROVED_RELEASE_LINES.includes(config.releaseLine) &&
+      config.contractVersion === 4 && config.initialVersion === `${config.releaseLine}.0`,
     "CONFIG_IDENTITY",
-    "the live release line must be Concierge 0.4 with contract v4",
+    "the release line must be approved and start on contract v4",
   );
   assert(
     config.distTag === "latest" &&
@@ -223,7 +244,11 @@ function validateReleaseLine(config, source, path) {
   });
 }
 
-export function loadReleaseLine(configuredPath = DEFAULT_RELEASE_LINE_PATH) {
+export function loadReleaseLine(configuredPath) {
+  if (configuredPath === undefined) {
+    const core = JSON.parse(readFileSync(join(ROOT, "packages/concierge/package.json"), "utf8"));
+    return loadReleaseLineForVersion(core.version);
+  }
   const path = exactRegularFile(resolve(configuredPath), "release-line configuration");
   let source;
   let config;
@@ -239,6 +264,12 @@ export function loadReleaseLine(configuredPath = DEFAULT_RELEASE_LINE_PATH) {
     );
   }
   return validateReleaseLine(config, source, path);
+}
+
+export function loadReleaseLineForVersion(version) {
+  const config = loadReleaseLine(releaseLinePath(version));
+  assert(isReleaseLineVersion(version, config.releaseLine), "CONFIG_IDENTITY", "configured release line does not match the version");
+  return config;
 }
 
 export const PUBLIC_PACKAGE_NAMES = PACKAGE_NAMES;

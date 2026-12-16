@@ -187,6 +187,51 @@ describe("createRealtimeDeliveryLedger", () => {
     expect(reports[1]?.responseId).toBe("loud");
     expect(reports[1]?.outcome).toBe("completed");
   });
+
+  it("keeps a readback that is waiting for attestation when revoking with retainHolding", () => {
+    const reports = [];
+    const armed = [];
+    const ledger = createRealtimeDeliveryLedger({
+      deliveryEvidence: "buffer-drain",
+      attestationWindowMs: 1_000,
+      scheduler: (fn) => {
+        armed.push(fn);
+        return () => {};
+      },
+    });
+    ledger.rememberOriginTurn("held", "turn-review");
+    ledger.attachReadbackHash("held", "hash-1");
+    ledger.deferFor("held")((report) => {
+      reports.push(report);
+    });
+    ledger.bindResponse("voice-held");
+    ledger.playbackDrained("voice-held");
+    // Opened after the bind, so the voicer above cannot claim it.
+    ledger.deferFor("waiting")((report) => {
+      reports.push(report);
+    });
+
+    ledger.revokeAll({ retainHolding: true });
+    expect(reports).toEqual([
+      expect.objectContaining({ responseId: "waiting", outcome: "interrupted" }),
+    ]);
+
+    ledger.observeAttestation({
+      act: "confirmed",
+      actId: "act-1",
+      readbackHash: "hash-1",
+      userTurnId: "turn-confirm",
+    });
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toEqual(
+      expect.objectContaining({
+        responseId: "held",
+        outcome: "completed",
+        readbackHash: "hash-1",
+        attestation: expect.objectContaining({ actId: "act-1" }),
+      }),
+    );
+  });
 });
 
 describe("attestation snapshotting", () => {

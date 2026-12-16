@@ -11,8 +11,8 @@ web application. Concierge owns action admission, validation, consent,
 deduplication, lifecycle, workflows, and terminal execution. It does not own the
 model, chat UI, speech, overlay, or planning loop.
 
-Version 0.4 is a public preview of contract 4. It requires Node 22.12 or newer;
-Edge runtimes are not supported in the 0.4 line. Existing actions without
+Version 0.5 is a public preview of contract 4. It requires Node 22.12 or newer;
+Edge runtimes are not supported in the 0.5 line. Existing actions without
 structured data and existing stage-level bridges remain supported. Consent
 binds the payload a review handler proposes.
 
@@ -180,11 +180,12 @@ batch outcome; there is no ambiguous per-call response channel.
 
 ## Compatibility and stability
 
-Documented 0.4 exports, failure reasons, wire fields, peer ranges, and contract
-4 remain compatible throughout `0.4.x`. Breaking changes require a synchronized
+Documented 0.5 exports, failure reasons, wire fields, peer ranges, and contract
+4 remain compatible throughout `0.5.x`. Breaking changes require a synchronized
 minor release and migration notes. See the
 [repository documentation](https://github.com/fullselfbrowsing/Concierge#readme),
 [security policy](https://github.com/fullselfbrowsing/Concierge/blob/main/SECURITY.md),
+[0.4 to 0.5 migration guide](https://github.com/fullselfbrowsing/Concierge/blob/main/docs/migrations/0.4-to-0.5.md),
 and [0.3 to 0.4 migration guide](https://github.com/fullselfbrowsing/Concierge/blob/main/docs/migrations/0.3-to-0.4.md).
 
 ## License

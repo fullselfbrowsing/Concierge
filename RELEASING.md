@@ -1,15 +1,15 @@
-# Releasing Concierge 0.4
+# Releasing Concierge
 
-Concierge publishes one fixed set of five packages at one stable `0.4.x`
+Concierge publishes one fixed set of five packages at one stable
 version under the npm `latest` dist-tag. Release artifacts are built without
 publish credentials, independently sealed from a clean checkout, and published
 byte-for-byte from a protected GitHub environment using npm trusted publishing.
 
-The live release identity is `.release/lines/0.4.json`. Historical Phase 09
-scripts and `.planning` evidence reproduce the unpublished v0.1 milestone; they
-do not authorize a 0.4 release and must not be edited into the current flow.
-`.release/lines/0.3.json` is the retired 0.3 line and authorizes nothing on
-this one.
+The core package version selects the active policy in `.release/lines/`.
+`0.4.json` applies to 0.4 patch releases. The Version Packages PR that
+consumes the voice milestone's minor Changeset activates `0.5.json`. Both
+policies bind the same destination, contract, and package set. Historical
+Phase 09 scripts and evidence belong to the v0.1 archive.
 
 ## Fixed release set
 
@@ -23,10 +23,10 @@ Publish order is load-bearing:
 
 Core is first because every other package has a core peer. All five manifests,
 packed archives, Changesets output, release seal, registry versions, and
-`latest` tags must agree. Contract v4 is fixed throughout the 0.4 line.
+`latest` tags must agree. Contract v4 applies to both 0.4 and 0.5.
 
 The set is enforced in three places and they must not drift apart:
-`.release/lines/0.4.json`'s `packages[]`, the `fixed` group in
+the active policy's `packages[]`, the `fixed` group in
 `.changeset/config.json`, and `node scripts/release/check.mjs all`.
 
 ## One-time registry bootstrap
@@ -167,11 +167,12 @@ job must run on a GitHub-hosted runner and receive only `id-token: write`.
 A release Changeset names all five public packages at the same bump level.
 They are one exact fixed group in `.changeset/config.json`.
 
-For a 0.4 patch, keep every dependent package's source core peer at
-`workspace:^`. For a future pre-1.0 minor, first use a bounded old/new
-transition such as `workspace:^0.4.3 || ^0.5.0`; the version wrapper verifies
-the target and normalizes the Version Packages PR back to `workspace:^`. Never
-publish a broad `>=0.0.0` core peer.
+For a patch, keep every dependent package's source core peer at
+`workspace:^`. To move from 0.4.0 to 0.5.0, use the five-package minor
+Changeset and set each adapter's source peer to
+`workspace:^0.4.0 || ^0.5.0`. The version wrapper verifies the resulting
+version and normalizes the four peers to `workspace:^` in the Version
+Packages PR.
 
 ### 2. Run candidate checks
 
@@ -203,6 +204,21 @@ node scripts/release/package.mjs export "$archive_dir"
 node scripts/release/compatibility.mjs "$archive_dir"
 ```
 
+For a commit with a pending minor Changeset, prepare the candidate in a
+disposable worktree before exporting its archives.
+
+```sh
+candidate_dir="$(mktemp -d)"
+candidate_dir="$(cd "$candidate_dir" && pwd -P)"
+git worktree add --detach "$candidate_dir/source" <candidate-source-commit>
+cd "$candidate_dir/source"
+pnpm install --frozen-lockfile
+node scripts/release/version.mjs apply
+mkdir "$candidate_dir/archives"
+node scripts/release/package.mjs export "$candidate_dir/archives"
+node scripts/release/compatibility.mjs "$candidate_dir/archives"
+```
+
 That networked compatibility gate installs the exact core archive with AI
 6.0.0, current 6.x, 7.0.0, and current 7.x, then builds the same Next source
 against current AI 6 and 7 stacks. It also installs the exact React and Svelte
@@ -211,11 +227,12 @@ declarations, and one physical core. It never uses a live model credential.
 
 `concierge-dom` and `concierge-realtime` ride the framework cells rather than
 having cells of their own. Both are installed from their exact archives, and
-the cell imports the dom root plus the realtime root and its `openai`,
-`webrtc`, and `websocket` subpaths with no DOM present — the server-render case
-that would expose a module-scope `document` or `RTCPeerConnection`. Both also
-pass the `skipLibCheck: false` declaration gate and the physical-core topology
-probe. The Next cell probes only the packages that example installs.
+the cell imports the DOM and Realtime roots plus the WebRTC, WebSocket, OpenAI,
+and ElevenLabs entry points during server rendering. Both packages also pass
+the `skipLibCheck: false` declaration gate and the physical-core topology
+probe. A separate OpenAI-only consumer checks the Realtime root and OpenAI
+entry with an ES2022-only TypeScript library and verifies the browser guards
+on the two ElevenLabs server helpers.
 
 To prepare the exact AI 7 example in a new path for a local browser run:
 
@@ -237,9 +254,9 @@ Pushing a Changeset to `main` causes `changesets/action` to open or update a
 Version Packages PR through `scripts/release/version.mjs`. Review that the PR:
 
 - consumes at least one intended Changeset;
-- gives all five packages one stable `0.4.x` version;
+- gives all five packages the same stable version on the approved line;
 - updates all five changelogs;
-- retains contract v4 for a patch;
+- retains contract v4;
 - leaves every dependent package's core peer as canonical `workspace:^`;
 - contains only expected manifest, changelog, and lockfile changes.
 
@@ -257,7 +274,7 @@ Merging the Version Packages PR leaves no pending Changeset. The next
 | `version` | Repository and PR write | Validate policy; open a Version Packages PR when Changesets remain |
 | `verify` | Contents read | Install, build, typecheck, test, pack each package once, run publint/ATTW, test AI 6/7 plus React/Svelte minimum/current cells, fetch pinned npm |
 | `seal` | Contents read | Clean checkout; independently validate policy, archive manifests/digests, and npm integrity; copy exact tools/archives and create `release-seal.json` |
-| `browser_e2e` | Contents read | Revalidate the seal, install its exact five-package set into an isolated example, and test the signed bridge in Chromium, Firefox, and WebKit |
+| `browser_e2e` | Contents read | Revalidate the seal, install its exact five-package set into an isolated example, and test the signed bridge and local audio playback in Chromium, Firefox, and WebKit |
 | `publish` | OIDC only, protected environment | No checkout/install/build/repack; verify sealed launcher, publish exact archives, verify registry integrity/provenance/tag |
 
 Every artifact name binds workflow run, attempt, and source SHA. The seal binds

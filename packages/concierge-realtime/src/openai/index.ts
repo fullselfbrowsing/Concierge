@@ -9,8 +9,10 @@ import type {
   RealtimeBatchSource,
   RealtimeCatalogPublication,
   RealtimeForeignTool,
+  RealtimeForeignToolCall,
   RealtimePlaybackEvent,
   RealtimeProvider,
+  RealtimeResponseRequest,
   RealtimeSignal,
   RealtimeWireEvent,
 } from "../types.js";
@@ -21,6 +23,7 @@ export interface OpenAIRealtimeProviderOptions {
   /** Prefix for `event_id` echo attribution. Default `"concierge-su-"`. */
   readonly correlationIdPrefix?: string | undefined;
   readonly toolChoice?: "auto" | "none" | "required" | undefined;
+  readonly replyMode?: "act-then-speak" | undefined;
   /**
    * Strip `$schema`/`$id` from emitted tool parameters on the way to the wire.
    * Default `true`. Done here, not in core's emitter, so `explain()` and the
@@ -32,6 +35,7 @@ export interface OpenAIRealtimeProviderOptions {
 const DEFAULT_CORRELATION_PREFIX: string = "concierge-su-";
 const FOLLOW_UP: RealtimeWireEvent = Object.freeze({ type: "response.create" });
 const INTERRUPT: RealtimeWireEvent = Object.freeze({ type: "response.cancel" });
+const REQUEST_KEY: string = "concierge_request";
 
 function stripDialectKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -84,6 +88,33 @@ export function createOpenAIRealtimeProvider(
     options?.toolChoice;
   const stripSchemaDialectKeys: boolean =
     options?.stripSchemaDialectKeys !== false;
+  const silent: boolean = options?.replyMode === "act-then-speak";
+  const createResponse = (
+    response: Record<string, unknown>,
+    requestId?: string,
+  ): RealtimeWireEvent =>
+    Object.freeze({
+      type: "response.create",
+      ...(requestId === undefined ? {} : { event_id: requestId }),
+      response: Object.freeze({
+        ...response,
+        ...(requestId === undefined
+          ? {}
+          : { metadata: Object.freeze({ [REQUEST_KEY]: requestId }) }),
+      }),
+    });
+
+  const encodeFollowUp = (
+    request?: RealtimeResponseRequest,
+    requestId?: string,
+  ): RealtimeWireEvent => {
+    if (!silent && request === undefined && requestId === undefined) return FOLLOW_UP;
+    return createResponse({
+      ...(silent ? { output_modalities: ["text"] } : {}),
+      ...(request?.instructions === undefined ? {} : { instructions: request.instructions }),
+      ...(request?.allowTools === false ? { tool_choice: "none", tools: [] } : {}),
+    }, requestId);
+  };
   const strippedCache: WeakMap<
     ReadonlyArray<EmittedTool>,
     ReadonlyArray<RealtimeForeignTool>
@@ -133,6 +164,7 @@ export function createOpenAIRealtimeProvider(
     id: "openai",
     playback: "provider-signalled",
     echoesCorrelationId: false,
+    correlatesResponseRequests: true,
     decode(event: unknown): RealtimeSignal {
       const record: object | null = asRecord(event);
       if (record === null) return Object.freeze({ kind: "ignored" });
@@ -164,6 +196,21 @@ export function createOpenAIRealtimeProvider(
             error !== null && typeof ownData(error, "message") === "string"
               ? (ownData(error, "message") as string)
               : "The realtime provider reported an error.";
+          const code: unknown = error === null ? undefined : ownData(error, "code");
+          if (code === "session_expired" || code === "session_expired_error") {
+            return Object.freeze({ kind: "error", recoverable: false, message });
+          }
+          if (
+            code === "response_cancel_not_active" ||
+            code === "conversation_already_has_active_response"
+          ) {
+            return Object.freeze({
+              kind: "error",
+              recoverable: true,
+              message,
+              ...(echoed === null ? {} : { requestId: echoed }),
+            });
+          }
           const catalogRejection: boolean =
             isToolsParam(param) ||
             (echoed !== null && echoed.startsWith(correlationIdPrefix));
@@ -200,6 +247,13 @@ export function createOpenAIRealtimeProvider(
             ? Object.freeze({ kind: "ignored" })
             : Object.freeze({ kind: "turn.transcribed", turnId, text });
         }
+        case "conversation.item.input_audio_transcription.delta": {
+          const turnId = readString(record, "item_id");
+          const text = ownData(record, "delta");
+          return turnId === null || typeof text !== "string"
+            ? Object.freeze({ kind: "ignored" })
+            : Object.freeze({ kind: "turn.transcribing", turnId, text });
+        }
         case "conversation.item.input_audio_transcription.failed": {
           const turnId: string | null = readString(record, "item_id");
           return turnId === null
@@ -210,9 +264,15 @@ export function createOpenAIRealtimeProvider(
           const response: object | null = readNested(record, "response");
           const responseId: string | null =
             response === null ? null : readString(response, "id");
+          const metadata = response === null ? null : readNested(response, "metadata");
+          const requestId = metadata === null ? null : readString(metadata, REQUEST_KEY);
           return responseId === null
             ? Object.freeze({ kind: "ignored" })
-            : Object.freeze({ kind: "response.created", responseId });
+            : Object.freeze({
+                kind: "response.created",
+                responseId,
+                ...(requestId === null ? {} : { requestId }),
+              });
         }
         case "response.output_audio_transcript.done":
         case "response.audio_transcript.done": {
@@ -265,6 +325,7 @@ export function createOpenAIRealtimeProvider(
       };
       if (sessionType !== undefined) session.type = sessionType;
       if (toolChoice !== undefined) session.tool_choice = toolChoice;
+      if (silent) session.output_modalities = ["text"];
       return Object.freeze({
         type: "session.update",
         event_id: publication.correlationId,
@@ -293,10 +354,61 @@ export function createOpenAIRealtimeProvider(
         ),
       );
     },
-    encodeFollowUp(): RealtimeWireEvent | null {
-      return FOLLOW_UP;
+    encodeForeignToolResult(call: RealtimeForeignToolCall, result: unknown): RealtimeWireEvent {
+      return Object.freeze({
+        type: "conversation.item.create",
+        item: Object.freeze({
+          type: "function_call_output",
+          call_id: call.callId,
+          output: JSON.stringify(result) ?? "null",
+        }),
+      });
     },
-    encodeUserText(text: string): ReadonlyArray<RealtimeWireEvent> {
+    ...(silent ? {
+      extractReply(raw: unknown): NonNullable<ReturnType<NonNullable<RealtimeProvider["extractReply"]>>> {
+        const record = asRecord(raw);
+        const response = record === null ? null : readNested(record, "response");
+        const output = response === null ? undefined : ownData(response, "output");
+        const text: string[] = [];
+        const discardEvents: RealtimeWireEvent[] = [];
+        if (Array.isArray(output)) {
+          for (const value of output) {
+            const item = asRecord(value);
+            if (item === null || ownData(item, "type") !== "message") continue;
+            if (ownData(item, "role") !== "assistant") continue;
+            const id = readString(item, "id");
+            const content = ownData(item, "content");
+            if (id === null || !Array.isArray(content)) continue;
+            for (const entry of content) {
+              const part = asRecord(entry);
+              if (part === null || ownData(part, "type") !== "output_text") continue;
+              const value = ownData(part, "text");
+              if (typeof value === "string") text.push(value);
+            }
+            discardEvents.push(Object.freeze({ type: "conversation.item.delete", item_id: id }));
+          }
+        }
+        return Object.freeze({ text: text.join("\n").trim(), discardEvents: Object.freeze(discardEvents) });
+      },
+      encodeDeliveredReply(text: string): RealtimeWireEvent {
+        return {
+          type: "conversation.item.create",
+          item: { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+        };
+      },
+      encodeSpeech(text: string, requestId: string): RealtimeWireEvent {
+        return createResponse({
+          conversation: "auto",
+          output_modalities: ["audio"],
+          tool_choice: "none",
+          tools: [],
+          instructions: "Speak the supplied assistant text verbatim. Do not add or omit anything.",
+          input: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
+        }, requestId);
+      },
+    } : {}),
+    encodeFollowUp,
+    encodeUserText(text: string, requestId?: string): ReadonlyArray<RealtimeWireEvent> {
       return Object.freeze([
         Object.freeze({
           type: "conversation.item.create",
@@ -308,11 +420,16 @@ export function createOpenAIRealtimeProvider(
             ]),
           }),
         }),
-        FOLLOW_UP,
+        encodeFollowUp(undefined, requestId),
       ]);
     },
     encodeInterrupt(): RealtimeWireEvent | null {
       return INTERRUPT;
     },
+    ...(silent ? {
+      encodePlaybackInterrupt(): RealtimeWireEvent {
+        return Object.freeze({ type: "output_audio_buffer.clear" });
+      },
+    } : {}),
   });
 }

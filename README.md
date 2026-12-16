@@ -42,10 +42,11 @@ deduplication, workflow execution, and structured results. It does not own the
 model, chat interface, planning loop, authentication system, or server
 authorization policy.
 
-Version `0.4.0` is a supported public preview. The current release uses runtime
-contract v4 and ships as one synchronized set of five packages. Existing
-data-less actions and stage-scoped bridges remain supported. Consent binds the
-payload a review handler proposes, not the review action's arguments.
+Version `0.5.0` is a supported public preview. It keeps runtime contract v4 and
+ships as one synchronized set of five packages. 0.5 adds a shared realtime
+voice session and optional ElevenLabs integrations to `concierge-realtime`.
+Existing data-less actions and stage-scoped bridges remain supported. Consent
+binds the payload a review handler proposes, not the review action's arguments.
 
 ### Why Concierge
 
@@ -96,7 +97,7 @@ together so every adapter resolves the same physical core and contract version.
 | [`@full-self-browsing/concierge-react`](./packages/concierge-react/README.md) | React context, bridge lifecycle, and optional activity visuals |
 | [`@full-self-browsing/concierge-svelte`](./packages/concierge-svelte/README.md) | Svelte context, bridge lifecycle, and reactive snapshot normalization |
 | [`@full-self-browsing/concierge-dom`](./packages/concierge-dom/README.md) | Visible-element registry; never searches the document |
-| [`@full-self-browsing/concierge-realtime`](./packages/concierge-realtime/README.md) | Realtime session, delivery ledger, and WebRTC/WebSocket channels |
+| [`@full-self-browsing/concierge-realtime`](./packages/concierge-realtime/README.md) | Realtime session, delivery ledger, WebRTC/WebSocket channels, and optional ElevenLabs integrations |
 
 | Component | Supported range |
 | --- | --- |
@@ -105,11 +106,11 @@ together so every adapter resolves the same physical core and contract version.
 | React and React DOM | `^18.2.0 || ^19.0.0` |
 | Svelte | `^5.0.0` |
 | AI SDK core | `^6.0.0 || ^7.0.0` |
-| Runtime contract | v4 throughout `0.4.x` |
+| Runtime contract | v4 throughout `0.4.x` and `0.5.x` |
 
 React and Svelte package roots are server-safe.
 Their runtime bindings live in `/client` and `/client.svelte`. Edge deployment
-is not part of the `0.4` support matrix. See [COMPATIBILITY.md](./COMPATIBILITY.md)
+is not part of the `0.5` support matrix. See [COMPATIBILITY.md](./COMPATIBILITY.md)
 for the full certified matrix and runtime boundaries.
 
 ## Install
@@ -123,14 +124,14 @@ pnpm add @full-self-browsing/concierge zod
 Add the matching framework adapter when needed:
 
 ```sh
-pnpm add @full-self-browsing/concierge@^0.4 \
-  @full-self-browsing/concierge-react@^0.4 \
+pnpm add @full-self-browsing/concierge@^0.5 \
+  @full-self-browsing/concierge-react@^0.5 \
   zod
 ```
 
 ```sh
-pnpm add @full-self-browsing/concierge@^0.4 \
-  @full-self-browsing/concierge-svelte@^0.4 \
+pnpm add @full-self-browsing/concierge@^0.5 \
+  @full-self-browsing/concierge-svelte@^0.5 \
   zod
 ```
 
@@ -138,19 +139,23 @@ Add the visible-element registry when an action needs to reveal or read an
 element the application has registered. It never searches the document:
 
 ```sh
-pnpm add @full-self-browsing/concierge@^0.4 \
-  @full-self-browsing/concierge-dom@^0.4
+pnpm add @full-self-browsing/concierge@^0.5 \
+  @full-self-browsing/concierge-dom@^0.5
 ```
 
-Add the realtime package for a voice session, its delivery ledger, and the
-optional WebRTC or WebSocket channels:
+Add the realtime package for a voice session, its delivery ledger, the
+optional WebRTC or WebSocket channels, and the optional ElevenLabs speech and
+hosted Agents entry points:
 
 ```sh
-pnpm add @full-self-browsing/concierge@^0.4 \
-  @full-self-browsing/concierge-realtime@^0.4
+pnpm add @full-self-browsing/concierge@^0.5 \
+  @full-self-browsing/concierge-realtime@^0.5
 ```
 
-Every Concierge package in an installation must be on the same `0.4.x`
+Hosted Agents also needs the app to install `@elevenlabs/client`; see the
+[hosted Agents guide](./docs/integrations/elevenlabs-agents.md).
+
+Every Concierge package in an installation must be on the same `0.5.x`
 version — they are one fixed release set sharing runtime contract v4.
 
 AI SDK integrations also install a supported AI SDK version and the relevant
@@ -317,14 +322,14 @@ public issue.
 
 ## Public preview and support
 
-The documented `0.4` surface is supported as a public preview. Patches do not
-intentionally break documented exports or contract v4 wire shapes. Only the
-latest `0.4.x` patch receives fixes.
+The documented `0.5` surface is supported as a public preview. Patches do not
+intentionally break documented exports or contract v4 wire shapes. Within 0.5,
+only the latest `0.5.x` patch receives fixes.
 
 A contract change, Node.js floor increase, removal of a documented export, or
 removal of AI SDK 6 or 7 support requires a synchronized minor release and a
-migration guide. Review [SUPPORT.md](./SUPPORT.md) for the maintenance window
-and exclusions.
+migration guide. Review [SUPPORT.md](./SUPPORT.md) for the maintenance window,
+how long `0.4.x` remains supported, and exclusions.
 
 ## Documentation
 
@@ -336,8 +341,11 @@ and exclusions.
 | [AI SDK integration](./docs/integrations/ai-sdk.md) | Tool conversion, signed batches, result delivery, and deployment boundaries |
 | [Structured results](./docs/integrations/structured-results.md) | Output schemas, normalization, limits, and observer redaction |
 | [OpenAI Realtime](./docs/integrations/openai-realtime.md) | App-owned connection flow, catalog acknowledgements, batches, and output events |
-| [Realtime session](./docs/integrations/realtime.md) | Voice session package, WebRTC/WebSocket channels, and test stubs |
+| [Realtime session](./docs/integrations/realtime.md) | Shared voice session, ordered host tools, act-then-speak mode, and WebRTC/WebSocket channels |
+| [OpenAI with ElevenLabs speech](./docs/integrations/elevenlabs-tts.md) | OpenAI Realtime tool selection with ElevenLabs text-to-speech playback |
+| [Hosted ElevenLabs Agents](./docs/integrations/elevenlabs-agents.md) | Private hosted agent, conversation tokens, client tools, and browser support |
 | [Bridge registration](./docs/bridge-registration.md) | `subscribe`, `drain`, and `awaitRegistration` |
+| [Migration from 0.4](./docs/migrations/0.4-to-0.5.md) | Realtime session changes; contract v4 unchanged |
 | [Migration from 0.3](./docs/migrations/0.3-to-0.4.md) | Contract v4 upgrade and consent-kernel changes |
 | [Next.js example](./examples/next-ai-sdk) | Complete AI SDK 7 application with the signed browser bridge |
 | [Compatibility](./COMPATIBILITY.md) | Certified versions, runtimes, framework boundaries, and version mixing |
