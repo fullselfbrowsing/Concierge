@@ -90,7 +90,7 @@ or signed dispatch interpretation does. Contract changes require:
 3. mismatch mutations proving failure occurs before registration or dispatch;
 4. a migration guide and compatibility update.
 
-Contract v4 is fixed throughout `0.4.x`. Contract v3 remains the 0.3 line.
+Contract v4 is fixed throughout `0.4.x` and `0.5.x`. Contract v3 remains the 0.3 line.
 
 ## Tests and checks
 
@@ -149,7 +149,7 @@ adapter dependency. Core exposes AI SDK support only through explicit subpaths
 and keeps `ai` as the optional peer `^6.0.0 || ^7.0.0`.
 
 For a pre-1.0 minor transition only, commit a bounded old/new source range such
-as `workspace:^0.3.3 || ^0.4.0`. Never use `>=0.0.0`. The release versioner
+as `workspace:^0.4.0 || ^0.5.0`. Never use `>=0.0.0`. The release versioner
 validates that the second arm is the actual output and normalizes the Version
 Packages PR back to `workspace:^`, which pnpm packs as the new compatible minor.
 
@@ -163,8 +163,8 @@ created the code.
 
 Historical `.planning` evidence and `scripts/phase-09-*` reproduce the v0.1
 milestone and must not be rewritten as current release tooling. The live release
-contract is `.release/lines/0.4.json`, `scripts/release/`, and
-`.github/workflows/release.yml`.
+contract is the `.release/lines/` policy selected by the core package version,
+`scripts/release/`, and `.github/workflows/release.yml`.
 
 ## Pull requests
 

@@ -67,7 +67,7 @@ and verifies their integrity, source workflow, commit, run, and `latest` tag.
 
 Before installing, verify that package provenance points to
 `fullselfbrowsing/Concierge/.github/workflows/release.yml` and that all five
-packages resolve to the same `0.4.x` version.
+packages resolve to the same `0.5.x` version.
 
 ## Supported versions
 

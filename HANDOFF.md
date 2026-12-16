@@ -2,7 +2,7 @@
 
 ## Current state
 
-Concierge 0.4 is a supported-public-preview implementation built around runtime
+Concierge 0.5 is a supported-public-preview implementation built around runtime
 contract v4. The repository contains:
 
 - a framework-neutral action catalog, atomic catalog revisions, direct and
@@ -15,13 +15,15 @@ contract v4. The repository contains:
   result correlation, and an ES256 signed server-to-browser dispatch bridge;
 - an app-owned OpenAI Realtime protocol codec for acknowledged catalogs,
   completed calls, and correlated function-call output events;
+- a shared realtime session package with OpenAI voice, OpenAI with ElevenLabs
+  text-to-speech, and hosted ElevenLabs Agents entry points;
 - a full Next App Router/OpenRouter example and the existing dual-framework SSR
   harness;
 - a version-neutral five-package release path with exact archives, independent
   sealing, OIDC trusted publishing, provenance verification, safe resumption,
   and the `latest` dist-tag.
 
-The public package set is one fixed group at a shared `0.4.x` version:
+The public package set is one fixed group at a shared `0.5.x` version:
 
 1. `@full-self-browsing/concierge`
 2. `@full-self-browsing/concierge-react`
@@ -38,7 +40,7 @@ the exact ceremony is in [RELEASING.md](./RELEASING.md).
 
 1. [README.md](./README.md) — public product and security promise.
 2. [COMPATIBILITY.md](./COMPATIBILITY.md) and [SUPPORT.md](./SUPPORT.md) — the
-   0.4 support contract.
+   0.5 support contract.
 3. [`packages/concierge/src/types.ts`](./packages/concierge/src/types.ts) — the
    runtime contract as code.
 4. [`packages/concierge/src/concierge.ts`](./packages/concierge/src/concierge.ts)
@@ -52,7 +54,7 @@ the exact ceremony is in [RELEASING.md](./RELEASING.md).
 
 Use `.planning/` when investigating how earlier decisions and evidence were
 derived. Its phase scripts and receipts are historical reproduction inputs,
-not the live 0.4 release authority.
+not the live 0.5 release authority.
 
 ## Locked boundaries
 
@@ -73,7 +75,7 @@ not the live 0.4 release authority.
   envelope, replay consumption, and a live-catalog match.
 - Client consent, signed results, and client context are not server
   authorization.
-- All packages remain ESM-only and contract v4 throughout `0.4.x`.
+- All packages remain ESM-only and contract v4 throughout `0.4.x` and `0.5.x`.
 
 ## Signed bridge invariants
 
@@ -91,8 +93,9 @@ application-supplied stronger store.
 
 ## Live release authority
 
-- `.release/lines/0.4.json` — strict package set, contract, destination,
+- `.release/lines/0.5.json` — strict package set, contract, destination,
   compatibility, Node, and content-addressed npm identity.
+  `.release/lines/0.4.json` still governs 0.4 patches.
 - `scripts/release/config.mjs` — strict parser and shared invariants.
 - `scripts/release/check.mjs` — source/workflow/five-package gate.
 - `scripts/release/version.mjs` — Changesets wrapper and peer normalization.
@@ -133,9 +136,10 @@ and npm's trusted-publisher records name `release.yml` plus `npm-production`.
 
 ## Known limitations
 
-- 0.4 is public preview, not a commercial-SLA release.
+- 0.5 is public preview, not a commercial-SLA release.
 - The signed bridge authenticates server admission of a browser batch; it does
   not authorize protected server effects or repair XSS.
-- Edge runtime is not in the 0.4 Next matrix.
+- Edge runtime is not in the 0.5 Next matrix.
 - Live model-provider calls are intentionally outside release authorization.
-- Only the latest 0.4 patch is maintained under [SUPPORT.md](./SUPPORT.md).
+- Only the latest 0.5 patch is maintained under [SUPPORT.md](./SUPPORT.md);
+  SUPPORT.md lists the 0.4 window.
