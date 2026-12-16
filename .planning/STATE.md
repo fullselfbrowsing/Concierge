@@ -73,6 +73,7 @@ Durable product decisions live in `.planning/PROJECT.md`. The complete v0.1 impl
 | 261215-ouh | Accept ElevenLabs stored schema defaults in verifyElevenLabsClientTools | 2026-12-15 | 30882ea | [261215-ouh-accept-elevenlabs-stored-schema-defaults](./quick/261215-ouh-accept-elevenlabs-stored-schema-defaults/) |
 | 261215-p8t | Fix five realtime review findings: held attestation on beginTurn, explicit turn reset on provider interruption, ElevenLabs cancel/session mismatch, early uncorrelated origins, stale workTail blocking | 2026-12-15 | c635b32, 20aee5d | [261215-p8t-fix-five-realtime-review-findings-held-a](./quick/261215-p8t-fix-five-realtime-review-findings-held-a/) |
 | 261215-ur6 | Update public docs for the 0.5.0 release: 0.4-to-0.5 migration guide, ^0.5 install ranges, package READMEs, support window, WebKit Agents note | 2026-12-15 | eee7b96, c350e67, c962a99 | [261215-ur6-update-public-docs-for-the-0-5-0-release](./quick/261215-ur6-update-public-docs-for-the-0-5-0-release/) |
+| fast | Give the release browser_e2e job a PulseAudio null sink so headless Firefox can finish speech playback on the hosted runner | 2026-12-15 | b8a158c | — |
 
 ## Deferred Items
 

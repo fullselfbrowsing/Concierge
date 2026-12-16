@@ -230,6 +230,19 @@ jobs:
         working-directory: ${{ runner.temp }}/release-example
         run: node ./node_modules/@playwright/test/cli.js install --with-deps chromium firefox webkit
 
+      # The hosted runner has no sound device. Without an output sink, Firefox
+      # fires `playing` and then fails the element with MEDIA_ERR_DECODE
+      # (`OnMediaSinkAudioError`), so speech playback can never reach `ended`.
+      # A null sink gives it somewhere to play to.
+      - name: Provide a virtual audio output for browser playback
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pulseaudio
+          pulseaudio --daemonize=yes --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=release_null
+          pactl set-default-sink release_null
+          pactl info | grep -F "Default Sink: release_null"
+
       - name: Exercise the signed bridge and speech playback in every release browser
         working-directory: ${{ runner.temp }}/release-example
         env:
