@@ -707,6 +707,40 @@ it("keeps the app's explicit turn when the provider reports an interruption", as
   await handle.stop();
 });
 
+it.each(["transcript", "typed text"] as const)("aborts explicit-mode tool work that a new %s supersedes", async (superseding) => {
+  resetContract();
+  const live = fixture();
+  const onToolResult = vi.fn();
+  const result = Promise.withResolvers<unknown>();
+  const host = vi.fn((_call: unknown, _signal: { readonly aborted: boolean }) => result.promise);
+  const handle = await createRealtimeSession({
+    concierge: createConcierge({ stages: [{ id: "page", match: () => true, actions: [] }] }),
+    provider: createElevenLabsAgentsProvider(),
+    channel: createElevenLabsAgentsChannel({ connect: async () => live.connection, getConversationToken: async () => "token" }),
+    initialContext: {}, sessionId: "app", turnSource: "explicit", presentOutcome,
+    foreignTools: () => [{ name: "lookup" }], executeForeignTool: host, onToolResult,
+  });
+  await vi.waitFor(() => expect(live.onMessage).toHaveBeenCalledOnce());
+  handle.beginTurn("h1");
+  live.emit(tool("call-1", "lookup", 2));
+  await vi.waitFor(() => expect(host).toHaveBeenCalledOnce());
+  if (superseding === "transcript") live.emit(transcript(3, "Actually wait"));
+  else expect(handle.sendUserText("never mind")).toBe(true);
+  expect(host.mock.calls[0]?.[1].aborted).toBe(true);
+  result.resolve({ ok: true, data: "late" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(onToolResult).not.toHaveBeenCalled();
+  const sent = live.sendMessage.mock.calls.map(([message]) => message as { type?: unknown; tool_call_id?: unknown });
+  expect(sent.filter((message) => message.type === "client_tool_result" && message.tool_call_id === "call-1")).toEqual([
+    expect.objectContaining({ is_error: true, result: expect.stringContaining('"reason":"aborted"') }),
+  ]);
+  expect(JSON.stringify(sent)).not.toContain("late");
+  if (superseding === "typed text") {
+    expect(live.sendMessage).toHaveBeenCalledWith({ type: "user_message", text: "never mind" });
+  }
+  await handle.stop();
+});
+
 it("settles superseded calls and ignores interruptions older than the current transcript", async () => {
   const { channel, live } = await openChannel();
   const observer = vi.fn();

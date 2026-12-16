@@ -875,7 +875,6 @@ export async function createRealtimeSession(
         privateReply = true;
       }
       invokeHost(() => options.onToolBatch?.(acceptedBatch));
-      if (silentSelection && !provider.correlatesResponseRequests) uncorrelatedOrigins.add(responseId);
       try {
         const execution = {
           provider, signal: work.signal, accept, isCurrent, hostAvailable,
@@ -905,6 +904,11 @@ export async function createRealtimeSession(
             })) {
           emitRealtime("follow_up_failed", responseId);
           abandonTurn(false);
+        } else if (silentSelection && !provider.correlatesResponseRequests && !result.stale) {
+          // The next reply voices this origin only once its results and
+          // follow-up are on the wire. A reply that was already generating is
+          // not about these results.
+          uncorrelatedOrigins.add(responseId);
         }
       } catch {
         if (isTurnCurrent()) {
@@ -970,6 +974,11 @@ export async function createRealtimeSession(
       case "turn.transcribed": {
         if (turnSource === "detected" && (localCatalog || turnLedger.currentTurnId() === null)) {
           startTurn(signal.turnId, false);
+        } else if (localCatalog) {
+          // The channel settles every pending call as aborted on a new user
+          // transcript, so abort the matching work to keep results consistent
+          // with what the agent was told.
+          abortInFlightWork();
         }
         const turnId = transcriptTurn(signal.turnId);
         if (!privateReply) {
@@ -1310,7 +1319,14 @@ export async function createRealtimeSession(
         const typedTurnId = turnSource === "detected"
           ? `concierge-text-${++typedTurnSequence}`
           : null;
-        if (typedTurnId !== null) startTurn(typedTurnId, !localCatalog);
+        if (typedTurnId !== null) {
+          startTurn(typedTurnId, !localCatalog);
+        } else if (localCatalog) {
+          // The channel settles every pending call as aborted on a typed
+          // message, so abort the matching work to keep results consistent
+          // with what the agent was told.
+          abortInFlightWork();
+        }
         if (requestId !== undefined) requests.set(requestId, { epoch: turnEpoch, origins: [], rendition: false });
         for (const event of events) {
           if (!sendEvent(event)) {

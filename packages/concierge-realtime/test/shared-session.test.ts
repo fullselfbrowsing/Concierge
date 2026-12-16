@@ -625,3 +625,37 @@ it("runs a new turn's page tool while host work from an abandoned turn is still 
   await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
   await handle.stop();
 });
+
+it("does not let a reply already in progress settle a running tool batch's deferral", async () => {
+  const reports: Array<{ responseId: string; outcome: string }> = [];
+  const pending = Promise.withResolvers<{ ok: true; message: string }>();
+  const handler = vi.fn(({ meta }) => {
+    meta.deferUntilDelivered?.((report: { responseId: string; outcome: string }) => reports.push(report));
+    return pending.promise;
+  });
+  const onPlayback = vi.fn();
+  const { fake, handle } = await open({
+    provider: fakeProvider({ extractReply: (raw) => ({ text: (raw as { text: string }).text, discardEvents: [] }) }),
+    speechOutput: { speak: vi.fn(async () => {}) },
+    onPlayback,
+    concierge: createConcierge({ stages: [{
+      id: "active", match: () => true,
+      actions: [{ ...action("lookup", () => ({ ok: true, message: "" })), handler }],
+    }] }),
+  });
+  fake.emit({ kind: "response.created", responseId: "greeting" });
+  fake.emit({ kind: "response.created", responseId: "tools" });
+  complete(fake, "tools", ["lookup"]);
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
+  complete(fake, "greeting", [], "Hello.");
+  await vi.waitFor(() => expect(onPlayback).toHaveBeenCalledWith({ kind: "drained", responseId: "greeting" }));
+  expect(reports).toEqual([]);
+  pending.resolve({ ok: true, message: "Done." });
+  await vi.waitFor(() => expect(fake.sent.some((event) => event.type === "response.create")).toBe(true));
+  fake.emit({ kind: "response.created", responseId: "answer" });
+  complete(fake, "answer", [], "Here it is.");
+  await vi.waitFor(() => expect(reports).toEqual([
+    expect.objectContaining({ responseId: "tools", outcome: "completed" }),
+  ]));
+  await handle.stop();
+});
